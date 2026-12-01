@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#11141b">
   <title>Anima 触摸演示</title>
-  <link rel="stylesheet" href="styles.css?v=8">
+  <link rel="stylesheet" href="styles.css?v=12">
   <link rel="stylesheet" href="gate.css">
-  <link rel="stylesheet" href="ui1124.css">
+  <link rel="stylesheet" href="ui1124.css?v=12">
   <script src="gate.js" defer></script>
-  <script src="effects.js" defer></script>
-  <script src="player.js?v=8" defer></script>
+  <script src="effects.js?v=12" defer></script>
+  <script src="player.js?v=12" defer></script>
 </head>
 <body>
   <main class="demo" hidden>
     <header class="toolbar">
       <h1>Anima <span>触摸演示</span></h1>
       <select id="clip-selector" aria-label="选择演示动作">
-        <option value="">坐姿触摸演示</option>
+        <option value="">全部动作 · 连续互动</option>
         <optgroup label="基础动作">
           <option value="A1">A1 · 欢迎</option>
           <option value="A2">A2 · 站立观察</option>
@@ -57,7 +57,6 @@
       <div class="modes" role="group" aria-label="触摸反馈选项">
         <button type="button" data-mode="immediate" aria-pressed="true">立即反馈</button>
         <button type="button" data-mode="after-loop" aria-pressed="false">播完本轮再反馈</button>
-        <button type="button" id="touch-effects" aria-pressed="true">触摸动效</button>
       </div>
       <button class="presentation-button" id="presentation" type="button" aria-pressed="false">进入演示</button>
     </header>
@@ -66,7 +65,7 @@
     <section class="stage" aria-label="猫咪触摸演示" data-clip="idle" data-phase="loading">
       <div class="artboard">
       <div class="media" aria-hidden="true">
-        <video id="idle" muted playsinline preload="auto" loop disablepictureinpicture></video>
+        <video id="idle" muted playsinline preload="auto" disablepictureinpicture></video>
         <video id="feedback" muted playsinline preload="auto" disablepictureinpicture></video>
       </div>
       <img class="figma-ui clock-date" src="assets/clock-date.svg" width="936" height="488" alt="22:01，5月8日 星期四">
@@ -74,7 +73,8 @@
       <img class="figma-ui top-bar" src="assets/status-bar.svg" width="2560" height="112" alt="状态栏">
       <img class="figma-ui dock" src="assets/dock.svg" width="2560" height="184" alt="底部快捷栏，22.5度">
       </div>
-      <button type="button" class="cat" aria-label="摸一下猫咪" aria-disabled="true"></button>
+      <button type="button" class="cat" data-touch="head" aria-label="摸头"></button>
+      <button type="button" class="cat" data-touch="belly" aria-label="摸肚子"></button>
       <button type="button" class="resume" hidden>点一下开始播放</button>
     </section>
     </div>

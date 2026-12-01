@@ -146,6 +146,5 @@ html, body { width: 100%; height: 100%; overflow: hidden; overscroll-behavior: n
   cursor: pointer;
 }
 #clip-selector:focus-visible { outline: 2px solid #a598ff; outline-offset: 3px; }
-.stage[data-phase="preview"] .cat { visibility: hidden; }
 @media (max-width: 600px) { h1 { display: none; } .modes { width: auto; flex: 1; } .modes button { font-size: 12px; padding: 6px; } .presentation-button { padding: 8px 10px; font-size: 14px; } }
 @media (max-height: 420px) { .demo { gap: 5px; padding-block: 6px; } .status { padding: 5px; font-size: 18px; } }

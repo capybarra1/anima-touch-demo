@@ -11,148 +11,228 @@ document.addEventListener('anima-unlocked', () => {
     stage.style.width = Math.max(0, Math.min(slot.clientWidth, slot.clientHeight * 1.6)) + 'px';
   }).observe(slot);
 
-  const idle = document.querySelector('#idle');
-  const feedback = document.querySelector('#feedback');
+  const decks = [document.querySelector('#idle'), document.querySelector('#feedback')];
   const selector = document.querySelector('#clip-selector');
-  const cat = document.querySelector('.cat');
   const resume = document.querySelector('.resume');
   const status = document.querySelector('#status');
   const modes = document.querySelectorAll('[data-mode]');
-  const touchEffects = document.querySelector('#touch-effects');
-
-  const messages = {
-    loading: '正在加载视频…',
-    idle: '待机循环中 · 点一下猫咪',
-    waiting: '等当前这轮待机播完…',
-    feedback: '正在播放触摸反馈…',
-    returning: '正在回到待机…',
-    blocked: '浏览器需要点一下才能开始播放',
-    error: '视频加载失败。请刷新页面重试。',
+  const poseNames = ['', 'stand', 'sit', 'prone', 'sleep'];
+  const labels = Object.fromEntries(Array.from(selector.options, option => [option.value, option.text]));
+  const endpoints = {
+    A1: '41', A2: '11', A3: '22', A4: '33', A5: '11', A6: '13',
+    A7: '33', A8: '44', A9: '33', A10: '22', A11: '11', A12: '22',
+    'A13-a1': '11', 'A13-b1': '22', 'A13-c1': '33', 'A13-d1': '44',
+    'A14-a1': '33', 'A14-b1': '44',
   };
 
-  let phase = 'loading';
-  let mode = 'immediate';
-  let visible = idle;
+  // The last frame of every segment matches the first frame of the next one,
+  // including the join between the end of the playlist and its beginning.
+  const allActions = [
+    'A3', 'B21', 'A2', 'B13', 'A4', 'B34', 'A8', 'B41',
+    'A5', 'B12', 'A10', 'B23', 'A9', 'B32', 'A13-b1', 'A12',
+    'B24', 'A14-b1', 'B43', 'A7', 'B31', 'A11', 'A6', 'A14-a1',
+    'B34', 'A1', 'A13-a1', 'B13', 'A13-c1', 'B34', 'A13-d1', 'B42',
+  ];
+  const headReactions = ['', 'A13-a1', 'A13-b1', 'A13-c1', 'A13-d1'];
+  const bellyReactions = [
+    [], ['B13', 'A14-a1', 'B31'], ['B23', 'A14-a1', 'B32'], ['A14-a1'], ['A14-b1']
+  ];
+
+  function posesOf(id) {
+    const pair = endpoints[id] || id.slice(1);
+    return [Number(pair[0]), Number(pair[1])];
+  }
+
+  function previewPlan(id) {
+    const [start, end] = posesOf(id);
+    if (start === end) return [id];
+    // There is no direct standing-to-sleeping transition in this workflow.
+    if (end === 1 && start === 4) return [id, 'B13', 'B34'];
+    return [id, 'B' + end + start];
+  }
+
+  let plan = allActions;
+  let nextIndex = 0;
+  let interaction = [];
+  let pendingTouch = null;
+  let visible = null;
+  let current = null;
+  let switching = false;
   let retry = null;
-  let playbackVersion = 0;
-  const immediateFeedbackStart = 0.3;
+  let generation = 0;
+  let mode = 'immediate';
 
-  function setPhase(next) {
-    phase = next;
-    stage.dataset.phase = next;
-    status.textContent = next === 'preview' ? selector.selectedOptions[0].text : messages[next];
-    cat.setAttribute('aria-disabled', String(next !== 'idle'));
-    resume.hidden = next !== 'blocked';
+  function setPhase(phase, text) {
+    stage.dataset.phase = phase;
+    status.textContent = text;
+    resume.hidden = phase !== 'blocked' && phase !== 'error';
+    resume.textContent = phase === 'error' ? '重试播放' : '点一下开始播放';
   }
 
-  async function play(clip, id, startTime, onPlaying) {
-    const version = ++playbackVersion;
-    try {
-      const url = await window.animaClipURL(id);
-      if (version !== playbackVersion) return;
-      if (clip.src !== url) clip.src = url;
-      if (startTime !== null) clip.currentTime = startTime;
-      await clip.play();
-    } catch (error) {
-      if (version !== playbackVersion) return;
-      if (error.name === 'NotAllowedError') {
-        retry = () => play(clip, id, startTime, onPlaying);
-        setPhase('blocked');
-      } else {
-        setPhase('error');
+  function planReason(id) {
+    if (selector.value) return 'preview';
+    if (id === 'A12') return 'alert';
+    if (id === 'A6') return 'action';
+    return 'ambient';
+  }
+
+  function takeNext() {
+    if (interaction.length) return { id: interaction.shift(), reason: 'touch' };
+    const id = plan[nextIndex];
+    nextIndex = (nextIndex + 1) % plan.length;
+    return { id, reason: planReason(id) };
+  }
+
+  function queueReaction(pose) {
+    const clips = pendingTouch === 'head' ? [headReactions[pose]] : bellyReactions[pose];
+    // All reaction paths end at their input pose, so an interrupted playlist
+    // or an earlier reaction's pending return leg can continue at this join.
+    interaction.unshift(...clips);
+    pendingTouch = null;
+  }
+
+  function standbyDeck() {
+    return visible === decks[0] ? decks[1] : decks[0];
+  }
+
+  function primeNext(version) {
+    const id = interaction[0] || plan[nextIndex];
+    const standby = standbyDeck();
+    window.animaClipURL(id).then(url => {
+      if (version === generation && standby !== visible && standby.src !== url) {
+        standby.src = url;
       }
-      return;
-    }
-
-    if (version !== playbackVersion) return;
-    if (visible !== clip) {
-      visible.pause();
-      visible = clip;
-      stage.dataset.clip = clip.id;
-    }
-    onPlaying();
-    document.dispatchEvent(new CustomEvent('anima-play', { detail: { id } }));
+    }).catch(() => {}); // A real play request retries a failed background preload.
   }
 
-  function startIdle() {
-    idle.loop = true;
-    const selected = selector.value;
-    return play(idle, selected || 'A3', 0, () => setPhase(selected ? 'preview' : 'idle'));
+  function updatePose() {
+    if (!visible || !current) return;
+    const atEndPose = visible.duration > 0 && visible.currentTime >= visible.duration / 2;
+    stage.dataset.pose = poseNames[atEndPose ? current.end : current.start];
   }
 
-  function startFeedback() {
-    setPhase('feedback');
-    return play(feedback, 'A13-b1', mode === 'immediate' ? immediateFeedbackStart : 0,
-      () => setPhase('feedback'));
+  function present(step, target, version) {
+    if (visible && visible !== target) visible.pause();
+    visible = target;
+    const [start, end] = posesOf(step.id);
+    current = { ...step, start, end };
+    stage.dataset.clip = target.id;
+    stage.dataset.action = step.id;
+    updatePose();
+    switching = false;
+    let phase = 'idle';
+    if (step.reason === 'touch') phase = 'feedback';
+    else if (step.reason === 'preview') phase = 'preview';
+    else if (start !== end) phase = 'transition';
+    setPhase(phase, labels[step.id]);
+    document.dispatchEvent(new CustomEvent('anima-play', {
+      detail: { id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end }
+    }));
+    primeNext(version);
+  }
+
+  async function play(step) {
+    const version = ++generation;
+    const target = standbyDeck();
+    switching = true;
+    retry = null;
+    try {
+      const url = await window.animaClipURL(step.id);
+      if (version !== generation) return;
+      if (target.src !== url || target.error) target.src = url;
+      if (target.currentTime !== 0) target.currentTime = 0;
+      await target.play();
+      if (version !== generation) return;
+      present(step, target, version);
+    } catch (error) {
+      if (version !== generation) return;
+      retry = () => play(step);
+      if (error.name === 'NotAllowedError') setPhase('blocked', '点一下开始播放');
+      else setPhase('error', '视频暂时无法播放，请重试');
+    }
+  }
+
+  function advance() {
+    if (switching) return;
+    if (pendingTouch && current) queueReaction(current.end);
+    void play(takeNext());
   }
 
   function resetPlayback() {
-    ++playbackVersion;
-    retry = null;
-    idle.pause();
-    feedback.pause();
-    visible = idle;
-    stage.dataset.clip = 'idle';
-    setPhase('loading');
-    return startIdle();
+    ++generation;
+    for (const deck of decks) deck.pause();
+    current = null;
+    stage.dataset.pose = poseNames[posesOf(selector.value || allActions[0])[0]];
+    delete stage.dataset.action;
+    nextIndex = 0;
+    interaction = [];
+    pendingTouch = null;
+    plan = selector.value ? previewPlan(selector.value) : allActions;
+    setPhase('loading', '正在加载视频…');
+    void play(takeNext());
   }
 
   selector.addEventListener('change', () => {
     stopSound();
-    document.querySelector('.modes').hidden = Boolean(selector.value);
-    void resetPlayback();
+    resetPlayback();
   });
 
   for (const button of modes) {
     button.addEventListener('click', () => {
-      stopSound();
       mode = button.dataset.mode;
       for (const choice of modes) {
         choice.setAttribute('aria-pressed', String(choice === button));
       }
-      void resetPlayback();
     });
   }
 
-  touchEffects.addEventListener('click', () => {
-    const on = touchEffects.getAttribute('aria-pressed') === 'true';
-    touchEffects.setAttribute('aria-pressed', String(!on));
-  });
-
-  cat.addEventListener('click', () => {
-    if (phase !== 'idle') return;
+  stage.addEventListener('click', event => {
+    if (event.target.closest('.resume, .pet-effect-replay')) return;
+    const hotspot = event.target.closest('[data-touch]');
+    const part = hotspot?.dataset.touch || 'background';
+    const box = stage.getBoundingClientRect();
+    const buttonBox = hotspot?.getBoundingClientRect();
+    const keyboard = event.detail === 0 && buttonBox;
+    const px = keyboard ? buttonBox.x + buttonBox.width / 2 : event.clientX;
+    const py = keyboard ? buttonBox.y + buttonBox.height / 2 : event.clientY;
+    document.dispatchEvent(new CustomEvent('anima-touch', {
+      detail: {
+        part, target: part, pose: stage.dataset.pose,
+        x: (px - box.x) / box.width * 100,
+        y: (py - box.y) / box.height * 100
+      }
+    }));
+    if (!hotspot) return;
     void touchSound();
-    if (mode === 'immediate') {
-      void startFeedback();
-      return;
-    }
-
-    setPhase('waiting');
-    // Removing loop lets the currently playing pass finish at its actual end.
-    idle.loop = false;
-    if (idle.ended) {
-      void startFeedback();
-    } else if (idle.paused) {
-      void play(idle, 'A3', null, () => setPhase('waiting'));
+    pendingTouch = part;
+    if (!current || switching) return;
+    // Never cut a pose transition or a reaction in half. Repeated taps still
+    // emit their own visuals immediately; only the latest video request waits.
+    if (mode === 'immediate' && current.start === current.end && current.reason !== 'touch') {
+      queueReaction(current.start);
+      void play(takeNext());
+    } else {
+      setPhase('waiting', '已收到' + (part === 'head' ? '摸头' : '摸肚子') + '，当前动作结束后回应');
     }
   });
 
-  idle.addEventListener('ended', () => {
-    if (phase === 'waiting') void startFeedback();
-  });
-
-  feedback.addEventListener('ended', () => {
-    if (phase !== 'feedback') return;
-    setPhase('returning');
-    void startIdle();
-  });
+  for (const deck of decks) {
+    deck.muted = true;
+    deck.loop = false;
+    deck.addEventListener('timeupdate', () => { if (deck === visible) updatePose(); });
+    deck.addEventListener('ended', () => { if (deck === visible) advance(); });
+    deck.addEventListener('error', () => {
+      if (deck !== visible || !current || switching) return;
+      retry = () => play(current);
+      setPhase('error', '视频暂时无法播放，请重试');
+    });
+  }
 
   resume.addEventListener('click', () => {
-    if (!retry) return;
-    const attempt = retry;
-    retry = null;
-    setPhase('loading');
-    void attempt();
+    if (retry) {
+      setPhase('loading', '正在加载视频…');
+      void retry();
+    }
   });
 
   // One short, softly decaying tap, generated locally without audio downloads.
@@ -210,7 +290,6 @@ document.addEventListener('anima-unlocked', () => {
       return;
     }
     presentationState(true);
-    void resetPlayback();
     const request = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
     try {
       if (!request) throw new Error('Fullscreen unavailable');
@@ -229,12 +308,5 @@ document.addEventListener('anima-unlocked', () => {
   }
   document.addEventListener('wheel', e => { if (presenting) e.preventDefault(); }, { passive: false });
 
-  for (const clip of [idle, feedback]) {
-    // Set the property as well as the HTML attribute for programmatic playback.
-    clip.muted = true;
-    clip.addEventListener('error', () => {
-      if (visible === clip && clip.error) setPhase('error');
-    });
-  }
-  void startIdle();
+  resetPlayback();
 }, { once: true });

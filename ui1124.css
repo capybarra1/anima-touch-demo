@@ -48,3 +48,41 @@
   touch-action: manipulation;
 }
 .pet-effect-replay small { font-size: 45%; margin-inline-start: -.14em; vertical-align: -.4em; }
+
+/* Rectangles follow each rendered keyframe on the 2560 × 1600 stage, including
+   the small ground and scale corrections used by the cutout. */
+.stage[data-pose="stand"] {
+  --head-x: 65.9%; --head-y: 19.6%; --head-w: 16.4%; --head-h: 31.5%;
+  --belly-x: 78.4%; --belly-y: 41.5%; --belly-w: 15.3%; --belly-h: 25.4%;
+}
+.stage[data-pose="sit"] {
+  --head-x: 67.5%; --head-y: 17.4%; --head-w: 19.7%; --head-h: 30.2%;
+  --belly-x: 71.9%; --belly-y: 47.6%; --belly-w: 16.4%; --belly-h: 23.6%;
+}
+.stage[data-pose="prone"] {
+  --head-x: 60.4%; --head-y: 31.5%; --head-w: 16.1%; --head-h: 28%;
+  --belly-x: 76.8%; --belly-y: 45.8%; --belly-w: 17.2%; --belly-h: 25.3%;
+}
+.stage[data-pose="sleep"] {
+  --head-x: 57%; --head-y: 45.2%; --head-w: 20.3%; --head-h: 30%;
+  --belly-x: 77.9%; --belly-y: 41.1%; --belly-w: 19%; --belly-h: 29.3%;
+}
+.stage [data-touch] {
+  position: absolute;
+  inset: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 36%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.stage [data-touch="head"] {
+  left: var(--head-x); top: var(--head-y);
+  width: var(--head-w); height: var(--head-h);
+}
+.stage [data-touch="belly"] {
+  left: var(--belly-x); top: var(--belly-y);
+  width: var(--belly-w); height: var(--belly-h);
+}

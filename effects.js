@@ -1,8 +1,6 @@
 (() => {
   const media = document.querySelector('.media');
   const stage = document.querySelector('.stage');
-  const selector = document.querySelector('#clip-selector');
-  const toggle = document.querySelector('#touch-effects');
   const effects = document.createElement('div');
   effects.className = 'pet-effects';
   effects.setAttribute('aria-hidden', 'true');
@@ -130,18 +128,11 @@
     1: {ground: .83, size: 1}, 2: {ground: .80, size: 1},
     3: {ground: .76, size: 1.05}, 4: {ground: .75, size: .94}
   };
-  const actionPoses = {
-    A1: '41', A2: '11', A3: '22', A4: '33', A5: '11', A6: '13',
-    A7: '33', A8: '44', A9: '33', A10: '22', A11: '11', A12: '22',
-    'A13-a1': '11', 'A13-b1': '22', 'A13-c1': '33', 'A13-d1': '44',
-    'A14-a1': '33', 'A14-b1': '44'
-  };
-  function followVideo(id) {
+  function followVideo(startPose, endPose) {
     const generation = ++renderGeneration;
     const video = document.getElementById(stage.dataset.clip);
-    if (!video) return;
-    const pair = actionPoses[id] || id.slice(1);
-    const start = poses[pair[0]], end = poses[pair[1]];
+    const start = poses[startPose], end = poses[endPose];
+    if (!video || !start || !end) return;
     function place(progress) {
       const t = progress*progress*(3 - 2*progress);
       const size = start.size + (end.size - start.size)*t;
@@ -215,16 +206,21 @@
   const cycles = { touch: 0, action: 0, alert: 0 };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const images = new Map();
+  const pendingImages = new Map();
 
-  function getImage(name) {
-    if (!images.has(name)) {
-      const asset = Promise.resolve().then(() => window.animaAssetURL(name)).catch(() => {
-        images.delete(name);
-        return null;
-      });
-      images.set(name, asset);
+  function loadImage(name) {
+    if (images.has(name)) return Promise.resolve(images.get(name));
+    if (!pendingImages.has(name)) {
+      const loading = window.animaAssetURL(name).then(async src => {
+        const artwork = new Image();
+        artwork.src = src;
+        await artwork.decode();
+        images.set(name, artwork);
+        return artwork;
+      }).finally(() => pendingImages.delete(name));
+      pendingImages.set(name, loading);
     }
-    return images.get(name);
+    return pendingImages.get(name);
   }
 
   function animateTrack(icon, property, points, format) {
@@ -237,59 +233,65 @@
     return icon.animate(keyframes, {duration, fill: 'both'});
   }
 
-  let cue = 0;
-  async function animateFamily(next) {
-    const sequence = ++cue;
-    effects.replaceChildren();
+  function animateFamily(next, origin = 'playback') {
     const {marks, sides, alpha} = families[next];
     const name = marks[cycles[next]++ % marks.length];
-    const src = await getImage(name);
-    if (sequence !== cue || !src) return;
-    const artwork = new Image();
-    artwork.src = src;
-    try { await artwork.decode(); } catch { return; }
-    if (sequence !== cue) return;
-    for (const tracks of sides) {
-      const icon = artwork.cloneNode();
-      icon.alt = '';
-      icon.className = 'pet-fx-icon';
-      icon.style.width = artwork.naturalWidth + 'px';
-      icon.style.height = artwork.naturalHeight + 'px';
-      icon.style.marginLeft = -artwork.naturalWidth / 2 + 'px';
-      icon.style.marginTop = -artwork.naturalHeight / 2 + 'px';
-      effects.append(icon);
-      const xy = ([x,y]) => x + 'px ' + y + 'px';
-      if (reducedMotion.matches) {
-        icon.style.translate = xy(tracks.move[tracks.move.length-1][1]);
-        icon.style.scale = String(tracks.scale[tracks.scale.length-1][1]);
-      } else {
-        animateTrack(icon, 'translate', tracks.move, xy);
-        animateTrack(icon, 'scale', tracks.scale, String);
-        animateTrack(icon, 'rotate', tracks.rotate, angle => angle + 'deg');
+    if (origin === 'playback') effects.querySelector('[data-origin="playback"]')?.remove();
+    const burst = document.createElement('div');
+    burst.className = 'pet-fx-burst';
+    burst.dataset.family = next;
+    burst.dataset.origin = origin;
+    effects.append(burst);
+    function render(artwork) {
+      if (!burst.isConnected) return;
+      for (const tracks of sides) {
+        const icon = artwork.cloneNode();
+        icon.alt = '';
+        icon.className = 'pet-fx-icon';
+        icon.dataset.fxFamily = next;
+        icon.style.width = artwork.naturalWidth + 'px';
+        icon.style.height = artwork.naturalHeight + 'px';
+        icon.style.marginLeft = -artwork.naturalWidth / 2 + 'px';
+        icon.style.marginTop = -artwork.naturalHeight / 2 + 'px';
+        burst.append(icon);
+        const xy = ([x,y]) => x + 'px ' + y + 'px';
+        if (reducedMotion.matches) {
+          icon.style.translate = xy(tracks.move[tracks.move.length-1][1]);
+          icon.style.scale = String(tracks.scale[tracks.scale.length-1][1]);
+        } else {
+          animateTrack(icon, 'translate', tracks.move, xy);
+          animateTrack(icon, 'scale', tracks.scale, String);
+          animateTrack(icon, 'rotate', tracks.rotate, angle => angle + 'deg');
+        }
+        animateTrack(icon, 'opacity', alpha, String);
       }
-      animateTrack(icon, 'opacity', alpha, String);
       // Keep even the invisible tail of the 3000 ms touch-scale track.
-      const endTime = Math.max(alpha.at(-1)[0], tracks.scale.at(-1)[0]);
-      window.setTimeout(() => icon.remove(), endTime);
+      const endTime = Math.max(alpha.at(-1)[0], ...sides.map(side => side.scale.at(-1)[0]));
+      window.setTimeout(() => burst.remove(), endTime);
     }
+    if (images.has(name)) render(images.get(name));
+    else loadImage(name).then(render).catch(() => burst.remove());
   }
 
-  replay.addEventListener('click', () => { void animateFamily(family); });
+  replay.addEventListener('click', () => animateFamily(family));
+  document.addEventListener('anima-touch', () => {
+    family = 'touch';
+    animateFamily(family, 'tap');
+  });
   document.addEventListener('anima-play', event => {
-    const id = event.detail.id;
-    followVideo(id);
-    if (!selector.value && id === 'A3') {
-      ++cue;
-      effects.replaceChildren();
-      family = 'touch';
-      return;
-    }
-    family = id === 'A12' ? 'alert' : /^A1[34]-/.test(id) ? 'touch' : 'action';
-    if (selector.value || toggle.getAttribute('aria-pressed') === 'true') {
-      void animateFamily(family);
-    }
+    const {id, reason, startPose, endPose} = event.detail;
+    followVideo(startPose, endPose);
+    // The input event already displayed its marks even if its video was queued.
+    if (reason === 'touch' || reason === 'ambient') return;
+    if (reason === 'preview') family = id === 'A12' ? 'alert' : /^A1[34]-/.test(id) ? 'touch' : 'action';
+    else if (reason === 'action' || reason === 'alert') family = reason;
+    else return;
+    animateFamily(family);
   });
   document.addEventListener('anima-unlocked', () => {
+    for (const {marks} of Object.values(families)) {
+      for (const mark of marks) loadImage(mark).catch(() => {});
+    }
     renderFrame = createCutout() || createSoftwareCutout();
     const dock = document.querySelector('.dock');
     window.animaAssetURL('dock').then(src => { dock.src = src; }).catch(() => {});
