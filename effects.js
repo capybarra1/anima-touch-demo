@@ -281,7 +281,7 @@
   document.addEventListener('anima-play', event => {
     const {id, reason, startPose, endPose} = event.detail;
     followVideo(startPose, endPose);
-    // The input event already displayed its marks even if its video was queued.
+    // The tap already displayed its own marks at the moment of contact.
     if (reason === 'touch' || reason === 'ambient') return;
     if (reason === 'preview') family = id === 'A12' ? 'alert' : /^A1[34]-/.test(id) ? 'touch' : 'action';
     else if (reason === 'action' || reason === 'alert') family = reason;

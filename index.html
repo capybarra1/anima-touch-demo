@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#11141b">
   <title>Anima 触摸演示</title>
-  <link rel="stylesheet" href="styles.css?v=12">
+  <link rel="stylesheet" href="styles.css?v=13">
   <link rel="stylesheet" href="gate.css">
-  <link rel="stylesheet" href="ui1124.css?v=12">
-  <script src="gate.js" defer></script>
-  <script src="effects.js?v=12" defer></script>
-  <script src="player.js?v=12" defer></script>
+  <link rel="stylesheet" href="ui1124.css?v=13">
+  <script src="gate.js?v=13" defer></script>
+  <script src="effects.js?v=13" defer></script>
+  <script src="hotspots.js?v=13" defer></script>
+  <script src="player.js?v=13" defer></script>
 </head>
 <body>
   <main class="demo" hidden>
     <header class="toolbar">
       <h1>Anima <span>触摸演示</span></h1>
       <select id="clip-selector" aria-label="选择演示动作">
-        <option value="">全部动作 · 连续互动</option>
+        <option value="">自然播放 · 连续互动</option>
         <optgroup label="基础动作">
           <option value="A1">A1 · 欢迎</option>
           <option value="A2">A2 · 站立观察</option>
@@ -30,7 +31,9 @@
           <option value="A9">A9 · 舔毛</option>
           <option value="A10">A10 · 洗脸</option>
           <option value="A11">A11 · 伸展与放松</option>
-          <option value="A12">A12 · 受惊反馈</option>
+        </optgroup>
+        <optgroup label="车辆事件">
+          <option value="A12" data-label="A12 · 受惊反馈">A12 · 模拟车辆突发事件</option>
         </optgroup>
         <optgroup label="姿态过渡">
           <option value="B12">B12 · 站 → 坐</option>
@@ -54,10 +57,7 @@
           <option value="A14-a1">A14-a1 · 摸肚皮反馈 · 躺下露腹 · 闭眼</option>
         </optgroup>
       </select>
-      <div class="modes" role="group" aria-label="触摸反馈选项">
-        <button type="button" data-mode="immediate" aria-pressed="true">立即反馈</button>
-        <button type="button" data-mode="after-loop" aria-pressed="false">播完本轮再反馈</button>
-      </div>
+      <button type="button" class="event-button" id="trigger-alert">模拟车辆突发事件</button>
       <button class="presentation-button" id="presentation" type="button" aria-pressed="false">进入演示</button>
     </header>
 
@@ -79,7 +79,7 @@
     </section>
     </div>
 
-    <p class="status" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status">正在加载视频…</span></p>
+    <p class="status" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status">正在加载视频…</span><span id="touch-hint"></span></p>
   </main>
 </body>
 </html>

@@ -40,6 +40,7 @@
     }
     return clips.get(id);
   }
+  window.animaHasClip = id => Boolean(mediaKey && config?.clips?.[id]);
   window.animaClipURL = id => cachedAsset(id, config?.clips?.[id], 'video/mp4');
   window.animaAssetURL = id => {
     const asset = config?.assets?.[id];
