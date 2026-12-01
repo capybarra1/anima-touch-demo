@@ -1,4 +1,5 @@
-(() => {
+document.addEventListener('anima-unlocked', () => {
+  document.querySelector('main.demo').hidden = false;
   const stage = document.querySelector('.stage');
   // Keep every Figma coordinate and asset dimension intact at any screen size.
   const fitArtboard = () => stage.style.setProperty('--artboard-scale', stage.getBoundingClientRect().width / 2560);
@@ -12,13 +13,12 @@
 
   const idle = document.querySelector('#idle');
   const feedback = document.querySelector('#feedback');
+  const selector = document.querySelector('#clip-selector');
   const cat = document.querySelector('.cat');
   const resume = document.querySelector('.resume');
   const status = document.querySelector('#status');
   const modes = document.querySelectorAll('[data-mode]');
   const touchEffects = document.querySelector('#touch-effects');
-  const touchStars = document.querySelector('.touch-stars');
-  let starsEnabled = false;
 
   const messages = {
     loading: '正在加载视频…',
@@ -40,19 +40,23 @@
   function setPhase(next) {
     phase = next;
     stage.dataset.phase = next;
-    status.textContent = messages[next];
+    status.textContent = next === 'preview' ? selector.selectedOptions[0].text : messages[next];
     cat.setAttribute('aria-disabled', String(next !== 'idle'));
     resume.hidden = next !== 'blocked';
   }
 
-  async function play(clip, onPlaying) {
+  async function play(clip, id, startTime, onPlaying) {
     const version = ++playbackVersion;
     try {
+      const url = await window.animaClipURL(id);
+      if (version !== playbackVersion) return;
+      if (clip.src !== url) clip.src = url;
+      if (startTime !== null) clip.currentTime = startTime;
       await clip.play();
     } catch (error) {
       if (version !== playbackVersion) return;
       if (error.name === 'NotAllowedError') {
-        retry = () => play(clip, onPlaying);
+        retry = () => play(clip, id, startTime, onPlaying);
         setPhase('blocked');
       } else {
         setPhase('error');
@@ -67,31 +71,23 @@
       stage.dataset.clip = clip.id;
     }
     onPlaying();
-  }
-
-  function cueFeedback() {
-    const startTime = mode === 'immediate' ? immediateFeedbackStart : 0;
-    if (feedback.currentTime !== startTime) feedback.currentTime = startTime;
+    document.dispatchEvent(new CustomEvent('anima-play', { detail: { id } }));
   }
 
   function startIdle() {
     idle.loop = true;
-    idle.currentTime = 0;
-    return play(idle, () => {
-      cueFeedback();
-      setPhase('idle');
-    });
+    const selected = selector.value;
+    return play(idle, selected || 'A3', 0, () => setPhase(selected ? 'preview' : 'idle'));
   }
 
   function startFeedback() {
     setPhase('feedback');
-    cueFeedback();
-    return play(feedback, () => setPhase('feedback'));
+    return play(feedback, 'A13-b1', mode === 'immediate' ? immediateFeedbackStart : 0,
+      () => setPhase('feedback'));
   }
 
   function resetPlayback() {
     ++playbackVersion;
-    touchStars.classList.remove('playing');
     retry = null;
     idle.pause();
     feedback.pause();
@@ -100,6 +96,12 @@
     setPhase('loading');
     return startIdle();
   }
+
+  selector.addEventListener('change', () => {
+    stopSound();
+    document.querySelector('.modes').hidden = Boolean(selector.value);
+    void resetPlayback();
+  });
 
   for (const button of modes) {
     button.addEventListener('click', () => {
@@ -113,20 +115,13 @@
   }
 
   touchEffects.addEventListener('click', () => {
-    starsEnabled = !starsEnabled;
-    touchEffects.setAttribute('aria-pressed', String(starsEnabled));
-    if (!starsEnabled) touchStars.classList.remove('playing');
+    const on = touchEffects.getAttribute('aria-pressed') === 'true';
+    touchEffects.setAttribute('aria-pressed', String(!on));
   });
 
   cat.addEventListener('click', () => {
-    touchSound();
     if (phase !== 'idle') return;
-    if (starsEnabled) {
-      touchStars.classList.remove('playing');
-      // Restart the animation for the first touch of a new feedback cycle.
-      void touchStars.offsetWidth;
-      touchStars.classList.add('playing');
-    }
+    void touchSound();
     if (mode === 'immediate') {
       void startFeedback();
       return;
@@ -138,7 +133,7 @@
     if (idle.ended) {
       void startFeedback();
     } else if (idle.paused) {
-      void play(idle, () => setPhase('waiting'));
+      void play(idle, 'A3', null, () => setPhase('waiting'));
     }
   });
 
@@ -237,7 +232,9 @@
   for (const clip of [idle, feedback]) {
     // Set the property as well as the HTML attribute for programmatic playback.
     clip.muted = true;
-    clip.addEventListener('error', () => setPhase('error'));
+    clip.addEventListener('error', () => {
+      if (visible === clip && clip.error) setPhase('error');
+    });
   }
   void startIdle();
-})();
+}, { once: true });

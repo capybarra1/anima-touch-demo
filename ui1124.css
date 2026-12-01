@@ -1,0 +1,50 @@
+/* Figma's 2560 × 1600 artboard is scaled by the demo player. */
+.stage { background: #eee; }
+.media {
+  background-color: #d0c7ff;
+  background-image:
+    radial-gradient(ellipse 35% 34% at 57% 74%, #e2ddff 99%, transparent 100%),
+    radial-gradient(ellipse 30% 41% at 99% 69%, #e2ddff 99%, transparent 100%),
+    radial-gradient(ellipse 38% 23% at 24% 100%, #e2ddff 99%, transparent 100%),
+    radial-gradient(ellipse 48% 25% at 74% 99%, #e2ddff 99%, transparent 100%);
+}
+.media video,
+.pet-cutout {
+  position: absolute;
+  left: 100px;
+  top: 348px;
+  width: 1400px;
+  height: 1400px;
+  pointer-events: none;
+  transform-origin: 50% 80%;
+  transform: translateY(var(--pet-ground-offset, 0%)) scale(var(--pet-scale, 1));
+}
+.media video { mix-blend-mode: multiply; }
+.pet-cutout { display: none; }
+.media.composited .pet-cutout { display: block; }
+.media.composited video { visibility: hidden; }
+.pet-effects { position: absolute; inset: 0; pointer-events: none; }
+.pet-fx-icon {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: center;
+  opacity: 0;
+  object-fit: contain;
+}
+.pet-effect-replay {
+  position: absolute;
+  left: 88.6%;
+  top: 74%;
+  width: 6%;
+  height: 9.6%;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffffb8;
+  color: #17224b;
+  font: 700 2.6cqw / 1 sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.pet-effect-replay small { font-size: 45%; margin-inline-start: -.14em; vertical-align: -.4em; }
