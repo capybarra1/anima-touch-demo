@@ -30,16 +30,17 @@ document.addEventListener('anima-unlocked', () => {
   };
   const head = { 1: 'A13-a1', 2: 'A13-b1', 3: 'A13-c1', 4: 'A13-d1' };
   const belly = { 3: 'A14-a1', 4: 'A14-b1' };
+  const touchClips = new Set([...Object.values(head), ...Object.values(belly)]);
   // Input permissions belong to the playing action, even when another clip has the same pose.
-  const acceptsHead = new Set(['A2','A3','A4','A7','A8','A9','A10', ...Object.values(head)]);
-  const acceptsBelly = new Set(['A4','A7','A9','A13-c1', ...Object.values(belly)]);
-  const acceptsAlert = id => Boolean(id) && id !== 'A1' && id !== 'A12' && id !== 'A0';
+  const acceptsHead = new Set(['A2','A3','A4','A7','A8','A9','A10']);
+  const acceptsBelly = new Set(['A4','A7','A9']);
+  const acceptsAlert = id => Boolean(id) && !touchClips.has(id) && id !== 'A1' && id !== 'A12' && id !== 'A0';
   const naturalActions = ['A2','A3','A4','A5','A6','A7','A8','A9','A10','A11'];
   const minimumSeconds = { A3: 20, A4: 20, A8: 30 };
   const oneShotPreviews = new Set(['A1','A6','A11']);
   const cannotLeadToSleep = new Set(['A1','A2','A5','A6','A11']);
   const responseDecks = new Map();
-  for (const id of [...Object.values(head), ...Object.values(belly), 'A12']) {
+  for (const id of [...touchClips, 'A12']) {
     const deck = decks[0].cloneNode(false);
     deck.id = 'response-' + id;
     deck.style.opacity = '0';
@@ -58,6 +59,7 @@ document.addEventListener('anima-unlocked', () => {
   let lastNatural = '';
   let lastAction = '';
   let previewWaypoint = '';
+  let feedbackLocked = false;
 
   function posesOf(id) {
     const pair = endpoints[id] || id.slice(1);
@@ -128,11 +130,27 @@ document.addEventListener('anima-unlocked', () => {
   }
 
   function reactionFor(id, part) {
+    if (!id) return null;
     const [pose] = posesOf(id);
     let clip = null;
     if (part === 'head' && acceptsHead.has(id)) clip = head[pose];
     if (part === 'belly' && acceptsBelly.has(id)) clip = belly[pose];
     return clip && window.animaHasClip(clip) ? clip : null;
+  }
+
+  function updateInputs(id, lock = false) {
+    feedbackLocked = lock;
+    selector.disabled = lock;
+    if (alertButton) {
+      alertButton.disabled = lock;
+      alertButton.setAttribute('aria-disabled', String(lock || !acceptsAlert(id)));
+    }
+    const canHead = !lock && Boolean(reactionFor(id, 'head'));
+    const canBelly = !lock && Boolean(reactionFor(id, 'belly'));
+    headButton.setAttribute('aria-disabled', String(!canHead));
+    bellyButton.setAttribute('aria-disabled', String(!canBelly));
+    if (touchHint) touchHint.textContent = lock ? '互动反馈中' : !id ? '' :
+      canHead && canBelly ? '可摸头和肚子' : canHead ? '可摸头' : canBelly ? '可摸肚子' : '当前动作不响应触摸';
   }
 
   function setPhase(phase, text) {
@@ -195,8 +213,6 @@ document.addEventListener('anima-unlocked', () => {
   function warmResponses(id) {
     const options = [reactionFor(id, 'head'), reactionFor(id, 'belly')];
     if (acceptsAlert(id)) options.push('A12');
-    // A prone head response can itself switch directly to the belly response.
-    if (options.includes(head[3]) && window.animaHasClip(belly[3])) options.push(belly[3]);
     return Promise.allSettled([...new Set(options.filter(Boolean))].map(warmResponse));
   }
 
@@ -222,7 +238,7 @@ document.addEventListener('anima-unlocked', () => {
     if (!step.id.startsWith('B')) lastAction = step.id;
     if (step.consumes) consumeNatural(step.id, target.duration);
     if (step.waypoint) previewWaypoint = '';
-    if (step.reason === 'preview' && oneShotPreviews.has(step.id)) {
+    if (step.reason === 'preview' && (oneShotPreviews.has(step.id) || touchClips.has(step.id))) {
       preview = '';
       selector.value = '';
     }
@@ -232,13 +248,7 @@ document.addEventListener('anima-unlocked', () => {
     const phase = step.reason === 'touch' || step.reason === 'alert' ? 'feedback' :
       step.reason === 'preview' ? 'preview' : start !== end ? 'transition' : 'idle';
     setPhase(phase, labels[step.id]);
-    if (alertButton) alertButton.setAttribute('aria-disabled', String(!acceptsAlert(step.id)));
-    const canHead = Boolean(reactionFor(step.id, 'head'));
-    const canBelly = Boolean(reactionFor(step.id, 'belly'));
-    headButton.setAttribute('aria-disabled', String(!canHead));
-    bellyButton.setAttribute('aria-disabled', String(!canBelly));
-    if (touchHint) touchHint.textContent = canHead && canBelly ? '可摸头和肚子' :
-      canHead ? '可摸头' : canBelly ? '可摸肚子' : '当前动作不响应触摸';
+    updateInputs(step.id, touchClips.has(step.id));
     document.dispatchEvent(new CustomEvent('anima-play', {
       detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end}
     }));
@@ -248,6 +258,8 @@ document.addEventListener('anima-unlocked', () => {
   async function play(step) {
     const version = ++generation;
     const target = responseDecks.get(step.id) || standby();
+    // Claim the input before the first await so a second event cannot replace a cold response.
+    if (touchClips.has(step.id)) updateInputs(step.id, true);
     if (loading && loading !== target && loading !== visible) loading.pause();
     loading = target;
     retry = null;
@@ -274,6 +286,7 @@ document.addEventListener('anima-unlocked', () => {
     } catch (error) {
       if (version !== generation) return;
       loading = null;
+      updateInputs(current?.id);
       retry = () => play(step);
       if (error.name === 'NotAllowedError') setPhase('blocked', '点一下开始播放');
       else setPhase('error', '视频暂时无法播放，请重试');
@@ -290,22 +303,22 @@ document.addEventListener('anima-unlocked', () => {
     preview = id;
     previewWaypoint = '';
     lastAction = '';
-    if (touchHint) touchHint.textContent = '';
-    headButton.setAttribute('aria-disabled', 'true');
-    bellyButton.setAttribute('aria-disabled', 'true');
-    // Keep the familiar sitting opener, then visit the other natural actions.
-    bag = shuffled(naturalActions.filter(action => action !== 'A3'));
-    lastNatural = 'A3';
-    upcoming = [{id: 'A3', first: true}];
+    updateInputs(null);
+    // A manually previewed response plays once, then returns to a compatible base action.
+    const idleByPose = ['', 'A2', 'A3', 'A4', 'A8'];
+    const opener = touchClips.has(id) ? idleByPose[posesOf(id)[1]] : 'A3';
+    bag = shuffled(naturalActions.filter(action => action !== opener));
+    lastNatural = opener;
+    upcoming = [{id: opener, first: true}];
     current = visible = loading = null;
     delete stage.dataset.action;
     stage.dataset.pose = poseNames[posesOf(id || 'A3')[0]];
-    if (alertButton) alertButton.setAttribute('aria-disabled', 'true');
     setPhase('loading', '正在加载视频…');
     void play(plannedStep());
   }
 
   function vehicleEvent() {
+    if (feedbackLocked) return;
     if (loading === responseDecks.get('A12') || !acceptsAlert(current?.id)) {
       if (current) status.textContent = labels[current.id] + ' · 当前动作不响应车辆事件';
       return;
@@ -314,6 +327,10 @@ document.addEventListener('anima-unlocked', () => {
   }
 
   selector.addEventListener('change', () => {
+    if (feedbackLocked) {
+      selector.value = preview;
+      return;
+    }
     stopSound();
     if (selector.value === 'A12') {
       selector.value = preview;
@@ -340,7 +357,7 @@ document.addEventListener('anima-unlocked', () => {
       detail: {part, target: part, pose: stage.dataset.pose,
         x: (px - box.x) / box.width * 100, y: (py - box.y) / box.height * 100}
     }));
-    if (part === 'background' || loading === responseDecks.get('A12')) return;
+    if (feedbackLocked || part === 'background' || loading === responseDecks.get('A12')) return;
     const id = current && reactionFor(current.id, part);
     if (id) {
       void play({id, reason: 'touch'});
@@ -357,6 +374,7 @@ document.addEventListener('anima-unlocked', () => {
     });
     deck.addEventListener('error', () => {
       if (deck !== visible || !current || loading) return;
+      updateInputs(null);
       retry = () => play({...current, consumes: false});
       setPhase('error', '视频暂时无法播放，请重试');
     });
