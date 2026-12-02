@@ -15,7 +15,6 @@ document.addEventListener('anima-unlocked', () => {
   const selector = document.querySelector('#clip-selector');
   const resume = document.querySelector('.resume');
   const status = document.querySelector('#status');
-  const alertButton = document.querySelector('#trigger-alert');
   const touchHint = document.querySelector('#touch-hint');
   const headButton = document.querySelector('[data-touch="head"]');
   const bellyButton = document.querySelector('[data-touch="belly"]');
@@ -24,7 +23,7 @@ document.addEventListener('anima-unlocked', () => {
   // Actual first/last frames. The exported A6 finishes lying down.
   const endpoints = {
     A1: '41', A2: '11', A3: '22', A4: '33', A5: '11', A6: '13',
-    A7: '33', A8: '44', A9: '33', A10: '22', A11: '11', A12: '22',
+    A7: '33', A8: '44', A9: '33', A10: '22', A11: '11',
     'A13-a1': '11', 'A13-b1': '22', 'A13-c1': '33', 'A13-d1': '44',
     'A14-a1': '33', 'A14-b1': '44',
   };
@@ -34,13 +33,12 @@ document.addEventListener('anima-unlocked', () => {
   // Input permissions belong to the playing action, even when another clip has the same pose.
   const acceptsHead = new Set(['A2','A3','A4','A7','A8','A9','A10']);
   const acceptsBelly = new Set(['A4','A7','A9']);
-  const acceptsAlert = id => Boolean(id) && !touchClips.has(id) && id !== 'A1' && id !== 'A12' && id !== 'A0';
   const naturalActions = ['A2','A3','A4','A5','A6','A7','A8','A9','A10','A11'];
   const minimumSeconds = { A3: 20, A4: 20, A8: 30 };
   const oneShotPreviews = new Set(['A1','A6','A11']);
   const cannotLeadToSleep = new Set(['A1','A2','A5','A6','A11']);
   const responseDecks = new Map();
-  for (const id of [...touchClips, 'A12']) {
+  for (const id of touchClips) {
     const deck = decks[0].cloneNode(false);
     deck.id = 'response-' + id;
     deck.style.opacity = '0';
@@ -141,10 +139,6 @@ document.addEventListener('anima-unlocked', () => {
   function updateInputs(id, lock = false) {
     feedbackLocked = lock;
     selector.disabled = lock;
-    if (alertButton) {
-      alertButton.disabled = lock;
-      alertButton.setAttribute('aria-disabled', String(lock || !acceptsAlert(id)));
-    }
     const canHead = !lock && Boolean(reactionFor(id, 'head'));
     const canBelly = !lock && Boolean(reactionFor(id, 'belly'));
     headButton.setAttribute('aria-disabled', String(!canHead));
@@ -171,7 +165,7 @@ document.addEventListener('anima-unlocked', () => {
   }
 
   // A ready response retains its own first frame. Loading a natural successor
-  // cannot evict a head, belly or vehicle response from either playback deck.
+  // cannot evict a touch response from either playback deck.
   const assets = new WeakMap();
   function prepare(deck, id) {
     const previous = assets.get(deck);
@@ -212,7 +206,6 @@ document.addEventListener('anima-unlocked', () => {
 
   function warmResponses(id) {
     const options = [reactionFor(id, 'head'), reactionFor(id, 'belly')];
-    if (acceptsAlert(id)) options.push('A12');
     return Promise.allSettled([...new Set(options.filter(Boolean))].map(warmResponse));
   }
 
@@ -245,7 +238,7 @@ document.addEventListener('anima-unlocked', () => {
     stage.dataset.clip = target.id;
     stage.dataset.action = step.id;
     updatePose();
-    const phase = step.reason === 'touch' || step.reason === 'alert' ? 'feedback' :
+    const phase = step.reason === 'touch' ? 'feedback' :
       step.reason === 'preview' ? 'preview' : start !== end ? 'transition' : 'idle';
     setPhase(phase, labels[step.id]);
     updateInputs(step.id, touchClips.has(step.id));
@@ -267,7 +260,7 @@ document.addEventListener('anima-unlocked', () => {
       // Before showing an interruptible action, decrypt and attach all of its
       // eligible inputs. A real input then needs neither a network request nor
       // a pose bridge, and the current clip's remaining duration is irrelevant.
-      if (step.reason !== 'touch' && step.reason !== 'alert') {
+      if (step.reason !== 'touch') {
         await Promise.all([prepare(target, step.id), warmResponses(step.id)]);
       } else if (assets.get(target)?.id !== step.id || !target.src || target.error) {
         await prepare(target, step.id);
@@ -277,7 +270,7 @@ document.addEventListener('anima-unlocked', () => {
       const playing = target.play();
       // A prefetched, decoded response can be displayed in the input event
       // itself. Some browsers still need a first-frame decode for a cold clip.
-      const immediate = (step.reason === 'touch' || step.reason === 'alert') &&
+      const immediate = step.reason === 'touch' &&
         target.readyState >= 2 && !target.seeking;
       if (immediate) present(step, target);
       await playing;
@@ -317,31 +310,13 @@ document.addEventListener('anima-unlocked', () => {
     void play(plannedStep());
   }
 
-  function vehicleEvent() {
-    if (feedbackLocked) return;
-    if (loading === responseDecks.get('A12') || !acceptsAlert(current?.id)) {
-      if (current) status.textContent = labels[current.id] + ' · 当前动作不响应车辆事件';
-      return;
-    }
-    void play({id: 'A12', reason: 'alert'});
-  }
-
   selector.addEventListener('change', () => {
     if (feedbackLocked) {
       selector.value = preview;
       return;
     }
     stopSound();
-    if (selector.value === 'A12') {
-      selector.value = preview;
-      vehicleEvent();
-      return;
-    }
     resetPlayback(selector.value);
-  });
-  alertButton?.addEventListener('click', vehicleEvent);
-  window.addEventListener('anima:signal', event => {
-    if (event.detail?.action === 'A12') vehicleEvent();
   });
 
   stage.addEventListener('click', event => {
@@ -357,7 +332,7 @@ document.addEventListener('anima-unlocked', () => {
       detail: {part, target: part, pose: stage.dataset.pose,
         x: (px - box.x) / box.width * 100, y: (py - box.y) / box.height * 100}
     }));
-    if (feedbackLocked || part === 'background' || loading === responseDecks.get('A12')) return;
+    if (feedbackLocked || part === 'background') return;
     const id = current && reactionFor(current.id, part);
     if (id) {
       void play({id, reason: 'touch'});

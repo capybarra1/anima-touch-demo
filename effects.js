@@ -171,7 +171,7 @@
   // artwork gives curve names, so map those names to CSS easing here.
   const ease = {
     linear: 'linear', basic: 'ease', basicDeceleration: 'cubic-bezier(0, 0, .2, 1)',
-    fyDeceleration: 'cubic-bezier(.16, 1, .3, 1)', emphasized: 'cubic-bezier(.2, 0, 0, 1)'
+    fyDeceleration: 'cubic-bezier(.16, 1, .3, 1)'
   };
   const families = {
     touch: {
@@ -193,19 +193,10 @@
         {move: [[0,[916,1086]],[1800,[1128,924]],[3000,[1286,884]]],
           scale: [[0,.25,ease.basic],[3000,1.10]], rotate: [[0,0,ease.basic],[3000,-90]]}
       ]
-    },
-    alert: {
-      marks: ['alert-crown', 'alert-rays', 'alert-burst'],
-      alpha: [[0,0],[100,1],[1000,1,ease.basicDeceleration],[1200,0]],
-      sides: [
-        {move: [[0,[919,859],ease.emphasized],[600,[1119,639]]],
-          scale: [[0,.50,ease.fyDeceleration],[340,1.16,ease.emphasized],[600,1]],
-          rotate: [[0,30,ease.emphasized],[600,0]]}
-      ]
     }
   };
   let family = 'touch';
-  const cycles = { tap: 0, touch: 0, action: 0, alert: 0 };
+  const cycles = { tap: 0, touch: 0, action: 0 };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const images = new Map();
   const pendingImages = new Map();
@@ -246,8 +237,7 @@
   // This allows the artwork near the screen edge to rotate without clipping.
   const inkRadius = {
     'touch-star': 206, 'touch-loop': 220, 'touch-diamond': 129,
-    'action-flower': 153, 'action-heart': 180, 'action-wave': 230,
-    'alert-crown': 212, 'alert-rays': 261, 'alert-burst': 224
+    'action-flower': 153, 'action-heart': 180, 'action-wave': 230
   };
 
   function positionedPath(track, offset, name, artwork) {
@@ -320,7 +310,7 @@
     function render(artwork) {
       if (!burst.isConnected) return;
       for (const [side, tracks] of sides.entries()) {
-        const offset = side === 0 && sides.length === 2 ? layout.left : layout.right;
+        const offset = side === 0 ? layout.left : layout.right;
         const path = positionedPath(tracks, offset, name, artwork);
         const icon = artwork.cloneNode();
         icon.alt = '';
@@ -360,8 +350,8 @@
     followVideo(startPose, endPose);
     // The tap already displayed its own marks at the moment of contact.
     if (reason === 'touch' || reason === 'ambient') return;
-    if (reason === 'preview') family = id === 'A12' ? 'alert' : /^A1[34]-/.test(id) ? 'touch' : 'action';
-    else if (reason === 'action' || reason === 'alert') family = reason;
+    if (reason === 'preview') family = /^A1[34]-/.test(id) ? 'touch' : 'action';
+    else if (reason === 'action') family = reason;
     else return;
     animateFamily(family);
   });
