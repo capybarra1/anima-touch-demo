@@ -55,7 +55,7 @@
     try {
       if (!crypto.subtle) throw Error('此浏览器无法解锁，请使用新版浏览器并通过 HTTPS 访问。');
       if (!config) {
-        const response = await fetch('access-1124.json');
+        const response = await fetch('access-1124.json?v=15');
         if (!response.ok) throw Error('无法加载演示，请刷新重试。');
         config = await response.json();
       }

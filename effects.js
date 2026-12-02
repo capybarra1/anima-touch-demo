@@ -5,6 +5,10 @@
   effects.className = 'pet-effects';
   effects.setAttribute('aria-hidden', 'true');
   media.append(effects);
+  const board = media.parentElement;
+  const touches = effects.cloneNode();
+  media.after(touches);
+  const headButton = stage.querySelector('[data-touch="head"]');
 
   // Retain the original foreground colors. Only near-white, low-contrast areas
   // of the white studio sweep become transparent. Neighboring darker pixels
@@ -233,7 +237,86 @@
     return icon.animate(keyframes, {duration, fill: 'both'});
   }
 
-  function animateFamily(next, origin = 'playback') {
+  // Use the full artboard so a tap to the left of the pet also originates
+  // near the finger. Vehicle and preview effects stay in the Figma circle.
+  const boardSize = getComputedStyle(board);
+  const boardWidth = parseFloat(boardSize.width), boardHeight = parseFloat(boardSize.height);
+  let turn = Math.random() * .45 - .225;
+  let lastLandings = [];
+
+  function faceBounds() {
+    if (!headButton || headButton.hidden) return null;
+    const style = headButton.style;
+    const w = parseFloat(style.width) * boardWidth / 100;
+    const h = parseFloat(style.height) * boardHeight / 100;
+    if (!(w > 0 && h > 0)) return null;
+    return {
+      x: parseFloat(style.left) * boardWidth / 100 + w / 2,
+      y: parseFloat(style.top) * boardHeight / 100 + h / 2,
+      rx: w * .56, ry: h * .56
+    };
+  }
+
+  // The clip can change immediately on a tap. Follow the visible head
+  // throughout the effect, including while the cat rolls under a mark.
+  function protectFace() {
+    if (!touches.childElementCount) return;
+    const face = faceBounds();
+    const mask = face ? 'radial-gradient(ellipse ' + face.rx + 'px ' + face.ry + 'px at ' +
+      face.x + 'px ' + face.y + 'px, transparent 94%, black 104%)' : 'none';
+    touches.style.maskImage = mask;
+    touches.style.webkitMaskImage = mask;
+  }
+  new MutationObserver(protectFace).observe(headButton, {
+    attributes: true, attributeFilter: ['style', 'hidden']
+  });
+
+  function tapTracks(sides, tap, artwork) {
+    const x = tap.x * boardWidth / 100, y = tap.y * boardHeight / 100;
+    const face = faceBounds();
+    const landings = [];
+    const tracks = sides.map(side => {
+      const [from, to] = side.move;
+      const dx = to[1][0] - from[1][0], dy = to[1][1] - from[1][1];
+      const desired = Math.atan2(dy, dx) + turn;
+      const travel = Math.hypot(dx, dy) * (.74 + Math.random() * .20);
+      const reach = Math.hypot(artwork.naturalWidth, artwork.naturalHeight) * side.scale.at(-1)[1] / 2;
+      const inset = reach + 16;
+      const clamp = (value, limit) => Math.min(limit - inset, Math.max(inset, value));
+      let best;
+      for (let i = 0; i < 24; i++) {
+        const angle = desired + i * Math.PI / 12;
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        const gap = tap.part === 'head' && face ? Math.hypot(ux * face.rx, uy * face.ry) + 45 : 64;
+        const start = [clamp(x + gap * ux, boardWidth), clamp(y + gap * uy, boardHeight)];
+        const end = [clamp(x + (gap + travel) * ux, boardWidth), clamp(y + (gap + travel) * uy, boardHeight)];
+        const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
+        let cost = 95 * (1 - Math.cos(angle - desired)) + (travel - length) * 2;
+        if (face) {
+          // Distance of the entire path to the face, in enlarged head radii.
+          const ax = (start[0] - face.x) / (face.rx + reach);
+          const ay = (start[1] - face.y) / (face.ry + reach);
+          const vx = (end[0] - start[0]) / (face.rx + reach);
+          const vy = (end[1] - start[1]) / (face.ry + reach);
+          const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / (vx * vx + vy * vy || 1)));
+          cost += 1050 * Math.max(0, 1 - Math.hypot(ax + t * vx, ay + t * vy));
+        }
+        for (const previous of lastLandings.concat(landings)) {
+          cost += 1.6 * Math.max(0, 310 - Math.hypot(end[0] - previous[0], end[1] - previous[1]));
+        }
+        if (!best || cost < best.cost) best = {start, end, cost};
+      }
+      landings.push(best.end);
+      return {...side, move: [[from[0], best.start, from[2]], [to[0], best.end, to[2]]]};
+    });
+    lastLandings = landings;
+    // This angle distributes consecutive clicks around a circle without a
+    // four-click repeat; slight variation keeps the Figma trajectories organic.
+    turn = (turn + Math.PI * (3 - Math.sqrt(5))) % (2 * Math.PI);
+    return tracks;
+  }
+
+  function animateFamily(next, origin = 'playback', tap) {
     const {marks, sides, alpha} = families[next];
     const name = marks[cycles[next]++ % marks.length];
     if (origin === 'playback') effects.querySelector('[data-origin="playback"]')?.remove();
@@ -241,10 +324,11 @@
     burst.className = 'pet-fx-burst';
     burst.dataset.family = next;
     burst.dataset.origin = origin;
-    effects.append(burst);
+    (tap ? touches : effects).append(burst);
+    if (tap) protectFace();
     function render(artwork) {
       if (!burst.isConnected) return;
-      for (const tracks of sides) {
+      for (const tracks of tap ? tapTracks(sides, tap, artwork) : sides) {
         const icon = artwork.cloneNode();
         icon.alt = '';
         icon.className = 'pet-fx-icon';
@@ -274,9 +358,10 @@
   }
 
   replay.addEventListener('click', () => animateFamily(family));
-  document.addEventListener('anima-touch', () => {
+  document.addEventListener('anima-touch', event => {
     family = 'touch';
-    animateFamily(family, 'tap');
+    const {x, y, part} = event.detail || {};
+    animateFamily(family, 'tap', Number.isFinite(x) && Number.isFinite(y) ? {x, y, part} : null);
   });
   document.addEventListener('anima-play', event => {
     const {id, reason, startPose, endPose} = event.detail;
