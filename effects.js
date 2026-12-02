@@ -291,17 +291,18 @@
     attributes: true, attributeFilter: ['style', 'hidden']
   });
 
-  let previousTap;
-  let fadingTap;
-  function retirePreviousTap(burst) {
-    fadingTap?.remove();
-    fadingTap = previousTap;
-    if (fadingTap?.isConnected) {
-      const old = fadingTap;
+  let currentBurst;
+  let fadingBurst;
+  function showBurst(burst) {
+    fadingBurst?.remove();
+    fadingBurst = currentBurst;
+    if (fadingBurst?.isConnected) {
+      const old = fadingBurst;
       old.animate([{opacity: 1}, {opacity: 0}], {duration: 160, fill: 'forwards'})
         .finished.then(() => old.remove(), () => {});
     }
-    previousTap = burst;
+    currentBurst = burst;
+    effects.append(burst);
   }
 
   function animateFamily(next, origin = 'playback') {
@@ -310,13 +311,11 @@
     const index = cycles[cycle]++;
     const name = marks[index % marks.length];
     const layout = layouts[index % layouts.length];
-    if (origin === 'playback') effects.querySelector('[data-origin="playback"]')?.remove();
     const burst = document.createElement('div');
     burst.className = 'pet-fx-burst';
     burst.dataset.family = next;
     burst.dataset.origin = origin;
-    if (origin === 'tap') retirePreviousTap(burst);
-    effects.append(burst);
+    showBurst(burst);
     protectFace();
     function render(artwork) {
       if (!burst.isConnected) return;
