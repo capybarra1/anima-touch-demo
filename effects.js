@@ -6,8 +6,6 @@
   effects.setAttribute('aria-hidden', 'true');
   media.append(effects);
   const board = media.parentElement;
-  const touches = effects.cloneNode();
-  media.after(touches);
   const headButton = stage.querySelector('[data-touch="head"]');
 
   // Retain the original foreground colors. Only near-white, low-contrast areas
@@ -207,7 +205,7 @@
     }
   };
   let family = 'touch';
-  const cycles = { touch: 0, action: 0, alert: 0 };
+  const cycles = { tap: 0, touch: 0, action: 0, alert: 0 };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const images = new Map();
   const pendingImages = new Map();
@@ -237,98 +235,94 @@
     return icon.animate(keyframes, {duration, fill: 'both'});
   }
 
-  // Use the full artboard so a tap to the left of the pet also originates
-  // near the finger. Vehicle and preview effects stay in the Figma circle.
-  const boardSize = getComputedStyle(board);
-  const boardWidth = parseFloat(boardSize.width), boardHeight = parseFloat(boardSize.height);
-  let turn = Math.random() * .45 - .225;
-  let lastLandings = [];
+  // Offsets in the 1600px Figma circle. Each pair keeps its own sides and
+  // direction: original, left slightly higher, then right slightly higher.
+  const layouts = [
+    {left: [0, 0], right: [0, 0]},
+    {left: [36, -72], right: [-28, 76]},
+    {left: [-28, 68], right: [28, -60]}
+  ];
+  // Furthest painted pixel from the center of each original transparent PNG.
+  // This allows the artwork near the screen edge to rotate without clipping.
+  const inkRadius = {
+    'touch-star': 206, 'touch-loop': 220, 'touch-diamond': 129,
+    'action-flower': 153, 'action-heart': 180, 'action-wave': 230,
+    'alert-crown': 212, 'alert-rays': 261, 'alert-burst': 224
+  };
 
-  function faceBounds() {
-    if (!headButton || headButton.hidden) return null;
-    const style = headButton.style;
-    const w = parseFloat(style.width) * boardWidth / 100;
-    const h = parseFloat(style.height) * boardHeight / 100;
-    if (!(w > 0 && h > 0)) return null;
-    return {
-      x: parseFloat(style.left) * boardWidth / 100 + w / 2,
-      y: parseFloat(style.top) * boardHeight / 100 + h / 2,
-      rx: w * .56, ry: h * .56
-    };
+  function positionedPath(track, offset, name, artwork) {
+    const half = media.clientWidth / 2;
+    const peak = Math.max(...track.scale.map(point => point[1]));
+    const edgeGap = inkRadius[name] * peak + 12;
+    const safeRadius = half - Math.hypot(artwork.naturalWidth, artwork.naturalHeight) * peak / 2 - 12;
+    const minX = Math.max(0, -media.offsetLeft) + edgeGap;
+    const maxX = Math.min(2 * half, board.clientWidth - media.offsetLeft) - edgeGap;
+    const minY = Math.max(0, -media.offsetTop) + edgeGap;
+    const maxY = Math.min(2 * half, board.clientHeight - media.offsetTop) - edgeGap;
+
+    // The rectangle and circle are both convex. Keeping every keyframe inside
+    // their inset intersection keeps every interpolated position inside too.
+    return track.move.map(([time, [x, y], easing]) => {
+      const dx = Math.max(minX, Math.min(maxX, x + offset[0])) - half;
+      const dy = Math.max(minY, Math.min(maxY, y + offset[1])) - half;
+      const distance = Math.hypot(dx, dy);
+      const k = distance > safeRadius ? safeRadius / distance : 1;
+      return [time, [half + dx * k, half + dy * k], easing];
+    });
   }
 
-  // The clip can change immediately on a tap. Follow the visible head
-  // throughout the effect, including while the cat rolls under a mark.
+  // Hotspots are in artboard percentages. The effect layer lives inside the
+  // circle, including the portion above the screen, so convert to local pixels.
   function protectFace() {
-    if (!touches.childElementCount) return;
-    const face = faceBounds();
-    const mask = face ? 'radial-gradient(ellipse ' + face.rx + 'px ' + face.ry + 'px at ' +
-      face.x + 'px ' + face.y + 'px, transparent 94%, black 104%)' : 'none';
-    touches.style.maskImage = mask;
-    touches.style.webkitMaskImage = mask;
+    if (!effects.childElementCount) return;
+    const style = headButton.style;
+    const w = parseFloat(style.width) * board.clientWidth / 100;
+    const h = parseFloat(style.height) * board.clientHeight / 100;
+    let mask = 'none';
+    if (!headButton.hidden && w > 0 && h > 0) {
+      const x = parseFloat(style.left) * board.clientWidth / 100 + w / 2 - media.offsetLeft;
+      const y = parseFloat(style.top) * board.clientHeight / 100 + h / 2 - media.offsetTop;
+      mask = `radial-gradient(ellipse ${w * .56}px ${h * .56}px at ${x}px ${y}px, transparent 94%, black 104%)`;
+    }
+    effects.style.maskImage = mask;
+    effects.style.webkitMaskImage = mask;
   }
   new MutationObserver(protectFace).observe(headButton, {
     attributes: true, attributeFilter: ['style', 'hidden']
   });
 
-  function tapTracks(sides, tap, artwork) {
-    const x = tap.x * boardWidth / 100, y = tap.y * boardHeight / 100;
-    const face = faceBounds();
-    const landings = [];
-    const tracks = sides.map(side => {
-      const [from, to] = side.move;
-      const dx = to[1][0] - from[1][0], dy = to[1][1] - from[1][1];
-      const desired = Math.atan2(dy, dx) + turn;
-      const travel = Math.hypot(dx, dy) * (.74 + Math.random() * .20);
-      const reach = Math.hypot(artwork.naturalWidth, artwork.naturalHeight) * side.scale.at(-1)[1] / 2;
-      const inset = reach + 16;
-      const clamp = (value, limit) => Math.min(limit - inset, Math.max(inset, value));
-      let best;
-      for (let i = 0; i < 24; i++) {
-        const angle = desired + i * Math.PI / 12;
-        const ux = Math.cos(angle), uy = Math.sin(angle);
-        const gap = tap.part === 'head' && face ? Math.hypot(ux * face.rx, uy * face.ry) + 45 : 64;
-        const start = [clamp(x + gap * ux, boardWidth), clamp(y + gap * uy, boardHeight)];
-        const end = [clamp(x + (gap + travel) * ux, boardWidth), clamp(y + (gap + travel) * uy, boardHeight)];
-        const length = Math.hypot(end[0] - start[0], end[1] - start[1]);
-        let cost = 95 * (1 - Math.cos(angle - desired)) + (travel - length) * 2;
-        if (face) {
-          // Distance of the entire path to the face, in enlarged head radii.
-          const ax = (start[0] - face.x) / (face.rx + reach);
-          const ay = (start[1] - face.y) / (face.ry + reach);
-          const vx = (end[0] - start[0]) / (face.rx + reach);
-          const vy = (end[1] - start[1]) / (face.ry + reach);
-          const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / (vx * vx + vy * vy || 1)));
-          cost += 1050 * Math.max(0, 1 - Math.hypot(ax + t * vx, ay + t * vy));
-        }
-        for (const previous of lastLandings.concat(landings)) {
-          cost += 1.6 * Math.max(0, 310 - Math.hypot(end[0] - previous[0], end[1] - previous[1]));
-        }
-        if (!best || cost < best.cost) best = {start, end, cost};
-      }
-      landings.push(best.end);
-      return {...side, move: [[from[0], best.start, from[2]], [to[0], best.end, to[2]]]};
-    });
-    lastLandings = landings;
-    // This angle distributes consecutive clicks around a circle without a
-    // four-click repeat; slight variation keeps the Figma trajectories organic.
-    turn = (turn + Math.PI * (3 - Math.sqrt(5))) % (2 * Math.PI);
-    return tracks;
+  let previousTap;
+  let fadingTap;
+  function retirePreviousTap(burst) {
+    fadingTap?.remove();
+    fadingTap = previousTap;
+    if (fadingTap?.isConnected) {
+      const old = fadingTap;
+      old.animate([{opacity: 1}, {opacity: 0}], {duration: 160, fill: 'forwards'})
+        .finished.then(() => old.remove(), () => {});
+    }
+    previousTap = burst;
   }
 
-  function animateFamily(next, origin = 'playback', tap) {
+  function animateFamily(next, origin = 'playback') {
     const {marks, sides, alpha} = families[next];
-    const name = marks[cycles[next]++ % marks.length];
+    const cycle = origin === 'tap' ? 'tap' : next;
+    const index = cycles[cycle]++;
+    const name = marks[index % marks.length];
+    const layout = layouts[index % layouts.length];
     if (origin === 'playback') effects.querySelector('[data-origin="playback"]')?.remove();
     const burst = document.createElement('div');
     burst.className = 'pet-fx-burst';
     burst.dataset.family = next;
     burst.dataset.origin = origin;
-    (tap ? touches : effects).append(burst);
-    if (tap) protectFace();
+    if (origin === 'tap') retirePreviousTap(burst);
+    effects.append(burst);
+    protectFace();
     function render(artwork) {
       if (!burst.isConnected) return;
-      for (const tracks of tap ? tapTracks(sides, tap, artwork) : sides) {
+      for (const [side, tracks] of sides.entries()) {
+        const offset = side === 0 && sides.length === 2 ? layout.left : layout.right;
+        const path = positionedPath(tracks, offset, name, artwork);
         const icon = artwork.cloneNode();
         icon.alt = '';
         icon.className = 'pet-fx-icon';
@@ -340,10 +334,10 @@
         burst.append(icon);
         const xy = ([x,y]) => x + 'px ' + y + 'px';
         if (reducedMotion.matches) {
-          icon.style.translate = xy(tracks.move[tracks.move.length-1][1]);
+          icon.style.translate = xy(path.at(-1)[1]);
           icon.style.scale = String(tracks.scale[tracks.scale.length-1][1]);
         } else {
-          animateTrack(icon, 'translate', tracks.move, xy);
+          animateTrack(icon, 'translate', path, xy);
           animateTrack(icon, 'scale', tracks.scale, String);
           animateTrack(icon, 'rotate', tracks.rotate, angle => angle + 'deg');
         }
@@ -358,10 +352,9 @@
   }
 
   replay.addEventListener('click', () => animateFamily(family));
-  document.addEventListener('anima-touch', event => {
+  document.addEventListener('anima-touch', () => {
     family = 'touch';
-    const {x, y, part} = event.detail || {};
-    animateFamily(family, 'tap', Number.isFinite(x) && Number.isFinite(y) ? {x, y, part} : null);
+    animateFamily(family, 'tap');
   });
   document.addEventListener('anima-play', event => {
     const {id, reason, startPose, endPose} = event.detail;
