@@ -266,7 +266,9 @@ document.addEventListener('anima-unlocked', () => {
   function warmResponses(id) {
     const options = [reactionFor(id, 'head'), reactionFor(id, 'belly')];
     const pending = [...new Set(options.filter(Boolean))].map(warmResponse);
-    if (profile?.species === 'dog' && options[0]) pending.push(dogRecording(options[0]));
+    options.forEach((response, index) => {
+      if (response) pending.push(window.animaPetAudio.warm(profile?.species || 'original', response, index === 0 ? 'head' : 'belly'));
+    });
     return Promise.allSettled(pending);
   }
 
@@ -315,12 +317,12 @@ document.addEventListener('anima-unlocked', () => {
     document.dispatchEvent(new CustomEvent('anima-play', {
       detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end, isTouch: touchClips.has(step.id)}
     }));
-    if (step.reason === 'touch' && step.sound) void playTouchSound(step.sound, target);
+    if (step.reason === 'touch' && step.sound) window.animaPetAudio.play(profile?.species || 'original', step.id, step.sound, target);
     preloadNext(end);
   }
 
   async function play(step) {
-    stopSound();
+    window.animaPetAudio.stop();
     const version = ++generation;
     const target = touchClips.has(step.id) ? responseDeck(step.id) : standby();
     // Claim the input before the first await so a second event cannot replace a cold response.
@@ -352,7 +354,7 @@ document.addEventListener('anima-unlocked', () => {
       if (version !== generation) return;
       loading = null;
       updateInputs(current?.id);
-      stopSound();
+      window.animaPetAudio.stop();
       retry = () => play({...step, sound: null});
       if (error.name === 'NotAllowedError') setPhase('blocked', '点一下开始播放');
       else setPhase('error', '视频暂时无法播放，请重试');
@@ -387,7 +389,7 @@ document.addEventListener('anima-unlocked', () => {
 
   function chooseProfile(next, tab) {
     ++generation;
-    stopSound();
+    window.animaPetAudio.stop();
     visible = loading = current = null;
     for (const deck of [...decks, ...responseDecks.values()]) {
       deck.pause();
@@ -471,7 +473,7 @@ document.addEventListener('anima-unlocked', () => {
       selector.value = preview;
       return;
     }
-    stopSound();
+    window.animaPetAudio.stop();
     resetPlayback(selector.value);
   });
 
@@ -495,11 +497,7 @@ document.addEventListener('anima-unlocked', () => {
         const key = posesOf(current.id)[0] + '/' + part;
         responseIndex.set(key, (responseIndex.get(key) || 0) + 1);
       }
-      // Unlock audio within the actual input gesture, including keyboard activation.
-      // Only the matching feedback clip may start the sound.
-      const sound = profile?.species === 'dog' ? (part === 'head' ? id : null) : 'tap';
-      if (event.isTrusted && sound) resumeAudio();
-      void play({id, reason: 'touch', sound: event.isTrusted ? sound : null});
+      void play({id, reason: 'touch', sound: event.isTrusted ? part : null});
     }
   });
 
@@ -513,7 +511,7 @@ document.addEventListener('anima-unlocked', () => {
     deck.addEventListener('error', () => {
       if (deck !== visible || !current || loading) return;
       updateInputs(null);
-      stopSound();
+      window.animaPetAudio.stop();
       retry = () => play({...current, consumes: false, sound: null});
       setPhase('error', '视频暂时无法播放，请重试');
     });
@@ -528,86 +526,6 @@ document.addEventListener('anima-unlocked', () => {
     }
   });
 
-  let audioContext;
-  let activeSound;
-  let soundVersion = 0;
-  const recordings = new Map();
-
-  function stopSound() {
-    ++soundVersion;
-    if (activeSound) {
-      try { activeSound.stop(); } catch { /* The sample may already have ended. */ }
-      activeSound = null;
-    }
-  }
-  function prepareAudio() {
-    const Audio = window.AudioContext || window.webkitAudioContext;
-    if (Audio && !audioContext) {
-      try { audioContext = new Audio(); } catch { /* Audio is optional. */ }
-    }
-  }
-  function resumeAudio() {
-    prepareAudio();
-    audioContext?.resume().catch(() => {});
-  }
-  function dogRecording(id) {
-    prepareAudio();
-    if (!audioContext) return Promise.resolve(null);
-    const name = id.startsWith('A13-d') ? 'dog-head-sleep' : 'dog-head-awake';
-    if (!recordings.has(name)) {
-      const pending = window.animaAssetURL(name)
-        .then(url => fetch(url)).then(response => response.arrayBuffer())
-        .then(data => audioContext.decodeAudioData(data))
-        .catch(error => { recordings.delete(name); throw error; });
-      recordings.set(name, pending);
-    }
-    return recordings.get(name);
-  }
-
-  async function playTouchSound(sound, video) {
-    const version = soundVersion;
-    if (!audioContext || document.hidden) return;
-    try {
-      const buffer = sound === 'tap' ? null : await dogRecording(sound);
-      await audioContext.resume();
-      if (version !== soundVersion || document.hidden || video !== visible ||
-          current?.reason !== 'touch' || video.ended) return;
-      const t = audioContext.currentTime;
-      const gain = audioContext.createGain();
-      let source;
-      if (buffer) {
-        // Play the complete short call with the first reaction frames. A late
-        // audio unlock must not introduce a new sound halfway through the clip.
-        if (video.currentTime > .35) return;
-        source = audioContext.createBufferSource();
-        source.buffer = buffer;
-        gain.gain.setValueAtTime(0, t);
-        gain.gain.linearRampToValueAtTime(0.86, t + 0.025);
-        source.connect(gain).connect(audioContext.destination);
-        source.start(t);
-      } else {
-        source = audioContext.createOscillator();
-        source.type = 'sine';
-        source.frequency.setValueAtTime(420, t);
-        source.frequency.exponentialRampToValueAtTime(180, t + .035);
-        gain.gain.setValueAtTime(.0001, t);
-        gain.gain.exponentialRampToValueAtTime(.18, t + .003);
-        gain.gain.exponentialRampToValueAtTime(.0001, t + .04);
-        source.connect(gain).connect(audioContext.destination);
-        source.start(t);
-        source.stop(t + .045);
-      }
-      activeSound = source;
-      source.onended = () => {
-        if (activeSound === source) activeSound = null;
-        source.disconnect();
-        gain.disconnect();
-      };
-    } catch { /* A missing sound must not interrupt the feedback video. */ }
-  }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) stopSound(); });
-  window.addEventListener('pagehide', stopSound);
-
   const presentation = document.querySelector('#presentation');
   let presenting = false;
   const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -620,7 +538,7 @@ document.addEventListener('anima-unlocked', () => {
   presentation.addEventListener('click', async () => {
     if (presenting) {
       presentationState(false);
-      stopSound();
+      window.animaPetAudio.stop();
       if (fullscreenElement()) {
         try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch {}
       }
@@ -635,7 +553,7 @@ document.addEventListener('anima-unlocked', () => {
   });
   for (const name of ['fullscreenchange', 'webkitfullscreenchange']) {
     document.addEventListener(name, () => {
-      if (!fullscreenElement()) { presentationState(false); stopSound(); }
+      if (!fullscreenElement()) { presentationState(false); window.animaPetAudio.stop(); }
     });
   }
   // Prevent page gestures; retain the browser/system's own escape controls.
@@ -646,7 +564,4 @@ document.addEventListener('anima-unlocked', () => {
   document.addEventListener('wheel', e => { if (presenting) e.preventDefault(); }, { passive: false });
 
   resetPlayback('');
-  // Open the audio device while the first video is loading. Producing a tone
-  // still requires a supported touch with an actual reaction clip.
-  prepareAudio();
 }, { once: true });

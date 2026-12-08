@@ -157,7 +157,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; overscroll-behavior: n
   color: #211a46;
   font-weight: 650;
 }
-.pet-tabs button:disabled { cursor: default; }
+/* During a locked response the toolbar receives clicks on disabled controls,
+   so the tap is audible while the selected pet and action stay locked. */
+.pet-tabs button:disabled, #clip-selector:disabled { pointer-events: none; }
 @media (max-width: 1040px) {
   .toolbar h1 { display: none; }
   .pet-tabs button { padding-inline: 10px; font-size: 14px; }
