@@ -33,15 +33,26 @@
 
   function cachedAsset(id, url, type) {
     if (!clips.has(id)) {
-      clips.set(id, openAsset(id, url, type).catch(error => {
-        clips.delete(id);
+      const pending = openAsset(id, url, type).catch(error => {
+        if (clips.get(id) === pending) clips.delete(id);
         throw error;
-      }));
+      });
+      clips.set(id, pending);
     }
     return clips.get(id);
   }
-  window.animaHasClip = id => Boolean(mediaKey && config?.clips?.[id]);
-  window.animaClipURL = id => cachedAsset(id, config?.clips?.[id], 'video/mp4');
+  let profile = null;
+  const source = id => profile ? profile.actions[id]?.url : config?.clips?.[id];
+  window.animaHasClip = id => Boolean(mediaKey && source(id));
+  window.animaClipURL = id => cachedAsset(profile ? profile.id + '-' + id : id, source(id), 'video/mp4');
+  window.animaUseProfile = next => {
+    profile = next;
+    for (const [id, pending] of clips) {
+      if (id.startsWith('ui-')) continue;
+      clips.delete(id);
+      pending.then(url => URL.revokeObjectURL(url), () => {});
+    }
+  };
   window.animaAssetURL = id => {
     const asset = config?.assets?.[id];
     return cachedAsset('ui-' + id, asset?.url, asset?.type);
@@ -55,7 +66,7 @@
     try {
       if (!crypto.subtle) throw Error('此浏览器无法解锁，请使用新版浏览器并通过 HTTPS 访问。');
       if (!config) {
-        const response = await fetch('access-1124.json?v=18');
+        const response = await fetch('access-1124.json?v=19');
         if (!response.ok) throw Error('无法加载演示，请刷新重试。');
         config = await response.json();
       }

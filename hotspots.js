@@ -3,7 +3,7 @@
   // Each knot stores time (0–80), then head and abdomen (cx, cy, rx, ry).
   // Coordinates are thousandths of the uncropped square video. A zero radius
   // disables a region when its landmarks are out of view.
-  const tracks = {
+  const originalTracks = {
     "A1": [
       [0,326,626,170,172,623,541,160,102], [1,324,627,169,170,588,546,160,101], [2,322,626,171,172,588,544,160,102],
       [3,316,612,172,174,621,544,160,102], [4,312,590,165,167,625,545,160,102], [5,300,566,159,160,614,559,160,101],
@@ -264,6 +264,7 @@
     ],
   };
 
+  let tracks = originalTracks;
   const stage = document.querySelector('.stage');
   const media = stage.querySelector('.media');
   const parts = ['head', 'belly'];
@@ -378,9 +379,17 @@
     if (x < 0 || x > 1 || y < 0 || y > 1) return 'background';
     const index = regions.findIndex(([cx, cy, rx, ry]) =>
       rx > 0 && ry > 0 && ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1);
-    return index >= 0 && onFur(video, x, y) ? parts[index] : 'background';
+    if (index < 0) return 'background';
+    const [cx, cy, rx, ry] = frame.regions[index];
+    const whiteFur = stage.dataset.species === 'cat' && Math.hypot((x - cx) / rx, (y - cy) / ry) < .57;
+    return whiteFur || onFur(video, x, y) ? parts[index] : 'background';
   };
 
+  document.addEventListener('anima-profile', event => {
+    ++generation;
+    tracks = event.detail?.tracks || originalTracks;
+    buttons.forEach(button => { button.hidden = true; });
+  });
   document.addEventListener('anima-play', () => {
     const token = ++generation;
     const video = document.getElementById(stage.dataset.clip);

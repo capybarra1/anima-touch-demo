@@ -8,6 +8,48 @@
   const board = media.parentElement;
   const headButton = stage.querySelector('[data-touch="head"]');
 
+  // White fur can be as bright as the studio background. Inside the cat,
+  // darker outline pixels surround it along several different scan directions.
+  const maskSize = 192;
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = maskCanvas.height = maskSize;
+  const maskContext = maskCanvas.getContext('2d', {willReadFrequently: true});
+  const coverage = new Uint8Array(maskSize * maskSize);
+  const outline = new Uint8Array(coverage.length);
+
+  function protectWhiteFur(video) {
+    if (stage.dataset.species !== 'cat') return null;
+    const n = maskSize;
+    maskContext.drawImage(video, 0, 0, n, n);
+    const pixels = maskContext.getImageData(0, 0, n, n).data;
+    coverage.fill(0);
+    for (let i = 0; i < outline.length; i++) {
+      const j = i * 4;
+      outline[i] = Math.min(pixels[j], pixels[j + 1], pixels[j + 2]) < 235;
+    }
+    function scan(first, step, length) {
+      let last = first + (length - 1) * step;
+      while (first < last && !outline[first]) first += step;
+      while (last > first && !outline[last]) last -= step;
+      if (!outline[first]) return;
+      for (let i = first; i <= last; i += step) coverage[i]++;
+    }
+    for (let k = 0; k < n; k++) {
+      scan(k * n, 1, n);
+      scan(k, n, n);
+      scan(k, n + 1, n - k);
+      scan(k, n - 1, k + 1);
+      if (k) {
+        scan(k * n, n + 1, n - k);
+        scan(k * n + n - 1, n - 1, n - k);
+      }
+    }
+    for (let i = 0; i < coverage.length; i++) {
+      coverage[i] = coverage[i] >= 3 ? 255 : coverage[i] === 2 ? 190 : 0;
+    }
+    return coverage;
+  }
+
   // Retain the original foreground colors. Only near-white, low-contrast areas
   // of the white studio sweep become transparent. Neighboring darker pixels
   // protect the detail of pale fur around the eyes, chin, and paws.
@@ -37,6 +79,7 @@
       precision mediump float;
       varying vec2 uv;
       uniform sampler2D shot;
+      uniform sampler2D furMask;
       uniform vec2 stepSize;
       float whiteLevel(vec3 color) { return min(color.r, min(color.g, color.b)); }
       void main() {
@@ -48,13 +91,14 @@
           whiteLevel(texture2D(shot, uv + vec2(0.0, stepSize.y)).rgb) +
           whiteLevel(texture2D(shot, uv - vec2(0.0, stepSize.y)).rgb)) * 0.25;
         float protectedFur = min(center, mix(center, neighbours, 0.55));
-        float alpha = 1.0 - smoothstep(0.85, 0.965, protectedFur);
+        float inside = texture2D(furMask, uv).r;
+        float alpha = max(inside, 1.0 - smoothstep(0.85, 0.965, protectedFur));
         vec4 fur = vec4(clamp(rgb - (1.0 - alpha), vec3(0.0), vec3(alpha)), alpha);
         float chroma = max(rgb.r, max(rgb.g, rgb.b)) - center;
         float ground = smoothstep(0.64, 0.78, uv.y) * smoothstep(0.69, 0.86, center)
           * (1.0 - smoothstep(0.015, 0.045, chroma));
         vec4 shadow = vec4(0.0, 0.0, 0.0, max(0.0, 1.0 - center / 0.965));
-        gl_FragColor = mix(fur, shadow, ground);
+        gl_FragColor = mix(fur, shadow, ground * (1.0 - inside));
       }`);
     if (!vertex || !fragment) return null;
     const program = gl.createProgram();
@@ -74,11 +118,27 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(gl.getUniformLocation(program, 'furMask'), 1);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const empty = new Uint8Array(1);
+    let lastMask;
     const stepSize = gl.getUniformLocation(program, 'stepSize');
     media.insertBefore(canvas, effects);
     canvas.addEventListener('webglcontextlost', () => media.classList.remove('composited'));
     return video => {
       if (gl.isContextLost() || video.readyState < 2) return;
+      const mask = protectWhiteFur(video);
+      if (mask || lastMask !== mask) {
+        gl.activeTexture(gl.TEXTURE1);
+        const size = mask ? maskSize : 1;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, size, size, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, mask || empty);
+        lastMask = mask;
+      }
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform2f(stepSize, 3 / video.videoWidth, 3 / video.videoHeight);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, video);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -100,7 +160,13 @@
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const pixels = frame.data;
+      const mask = protectWhiteFur(video);
       for (let i = 0; i < pixels.length; i += 4) {
+        if (mask) {
+          const x = Math.floor((i / 4 % canvas.width) * maskSize / canvas.width);
+          const y = Math.floor(i / 4 / canvas.width * maskSize / canvas.height);
+          if (mask[y * maskSize + x] === 255) continue;
+        }
         const minimum = Math.min(pixels[i], pixels[i + 1], pixels[i + 2]);
         if (i >= 4*canvas.width*canvas.height*.73 && minimum > 195 &&
             Math.max(pixels[i], pixels[i+1], pixels[i+2]) - minimum < 6) {
@@ -126,10 +192,11 @@
   let renderFrame;
   let renderGeneration = 0;
   // Studio frame measurements, normalized to the square source video.
-  const poses = {
+  const originalPoses = {
     1: {ground: .83, size: 1}, 2: {ground: .80, size: 1},
     3: {ground: .76, size: 1.05}, 4: {ground: .75, size: .94}
   };
+  let poses = originalPoses;
   function followVideo(startPose, endPose) {
     const generation = ++renderGeneration;
     const video = document.getElementById(stage.dataset.clip);
@@ -345,12 +412,20 @@
     family = 'touch';
     animateFamily(family, 'tap');
   });
+  document.addEventListener('anima-profile', event => {
+    ++renderGeneration;
+    poses = event.detail?.poses || originalPoses;
+    media.classList.remove('composited');
+    effects.replaceChildren();
+    family = 'touch';
+    for (const key of Object.keys(cycles)) cycles[key] = 0;
+  });
   document.addEventListener('anima-play', event => {
-    const {id, reason, startPose, endPose} = event.detail;
+    const {reason, startPose, endPose, isTouch} = event.detail;
     followVideo(startPose, endPose);
     // The tap already displayed its own marks at the moment of contact.
     if (reason === 'touch' || reason === 'ambient') return;
-    if (reason === 'preview') family = /^A1[34]-/.test(id) ? 'touch' : 'action';
+    if (reason === 'preview') family = isTouch ? 'touch' : 'action';
     else if (reason === 'action') family = reason;
     else return;
     animateFamily(family);

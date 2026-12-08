@@ -133,3 +133,43 @@ html, body { width: 100%; height: 100%; overflow: hidden; overscroll-behavior: n
   .event-button { padding-inline: 8px; font-size: 13px; }
   .status { padding: 6px 10px; font-size: 17px; }
 }
+
+.pet-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 13px;
+  background: #252632;
+}
+.pet-tabs button {
+  flex: 1;
+  min-height: 38px;
+  padding: 6px 15px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #d1d2df;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pet-tabs [aria-selected="true"] {
+  background: #cfc3ff;
+  color: #211a46;
+  font-weight: 650;
+}
+.pet-tabs button:disabled { cursor: default; }
+@media (max-width: 1040px) {
+  .toolbar h1 { display: none; }
+  .pet-tabs button { padding-inline: 10px; font-size: 14px; }
+}
+@media (max-width: 700px) {
+  .toolbar { justify-content: center; }
+  .pet-tabs { flex-basis: 100%; max-width: 440px; }
+  #clip-selector { flex: 1.5; min-width: 70px; }
+}
+@media (max-height: 470px) and (min-width: 540px) {
+  .pet-tabs { flex-basis: auto; }
+  .pet-tabs button { padding-inline: 6px; font-size: 13px; }
+  #clip-selector { flex: 1.4; min-width: 60px; }
+  .presentation-button { padding-inline: 6px; font-size: 13px; }
+}

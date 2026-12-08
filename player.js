@@ -18,8 +18,15 @@ document.addEventListener('anima-unlocked', () => {
   const touchHint = document.querySelector('#touch-hint');
   const headButton = document.querySelector('[data-touch="head"]');
   const bellyButton = document.querySelector('[data-touch="belly"]');
-  const poseNames = ['', 'stand', 'sit', 'prone', 'sleep'];
-  const labels = Object.fromEntries(Array.from(selector.options, option => [option.value, option.dataset.label || option.text]));
+  const poseNames = ['box', 'stand', 'sit', 'prone', 'sleep'];
+  const tabs = [...document.querySelectorAll('.pet-tabs [role=tab]')];
+  const panel = document.getElementById('pet-panel');
+  const originalOptions = Array.from(selector.children, node => node.cloneNode(true));
+  let profiles;
+  let profile = null;
+  let selection = 0;
+  const responseIndex = new Map();
+  const bridgeIndex = new Map();
   // Actual first/last frames. The exported A6 finishes lying down.
   const endpoints = {
     A1: '41', A2: '11', A3: '22', A4: '33', A5: '11', A6: '13',
@@ -29,23 +36,27 @@ document.addEventListener('anima-unlocked', () => {
   };
   const head = { 1: 'A13-a1', 2: 'A13-b1', 3: 'A13-c1', 4: 'A13-d1' };
   const belly = { 3: 'A14-a1', 4: 'A14-b1' };
-  const touchClips = new Set([...Object.values(head), ...Object.values(belly)]);
+  const originalTouches = new Set([...Object.values(head), ...Object.values(belly)]);
+  let touchClips = originalTouches;
   // Input permissions belong to the playing action, even when another clip has the same pose.
   const acceptsHead = new Set(['A2','A3','A4','A7','A8','A9','A10']);
   const acceptsBelly = new Set(['A4','A7','A9']);
-  const naturalActions = ['A2','A3','A4','A5','A6','A7','A8','A9','A10','A11'];
+  const originalActions = ['A2','A3','A4','A5','A6','A7','A8','A9','A10','A11'];
+  let naturalActions = originalActions;
   const minimumSeconds = { A3: 20, A4: 20, A8: 30 };
   const oneShotPreviews = new Set(['A1','A6','A11']);
   const cannotLeadToSleep = new Set(['A1','A2','A5','A6','A11']);
   const responseDecks = new Map();
-  for (const id of touchClips) {
+  function responseDeck(id) {
+    if (responseDecks.has(id)) return responseDecks.get(id);
     const deck = decks[0].cloneNode(false);
     deck.id = 'response-' + id;
     deck.style.opacity = '0';
     decks[0].before(deck);
     responseDecks.set(id, deck);
+    listenToDeck(deck);
+    return deck;
   }
-  const allDecks = [...decks, ...responseDecks.values()];
   let current = null;
   let visible = null;
   let loading = null;
@@ -60,7 +71,7 @@ document.addEventListener('anima-unlocked', () => {
   let feedbackLocked = false;
 
   function posesOf(id) {
-    const pair = endpoints[id] || id.slice(1);
+    const pair = profile?.actions[id]?.poses || endpoints[id] || id.slice(1);
     return [Number(pair[0]), Number(pair[1])];
   }
 
@@ -74,6 +85,13 @@ document.addEventListener('anima-unlocked', () => {
   }
 
   function mayFollow(previous, id) {
+    if (profile) {
+      if (!previous) return true;
+      const before = profile.actions[previous];
+      const after = profile.actions[id];
+      if (before.poses.endsWith('1') && after.code === 'A8') return false;
+      return !(['A6', 'A11'].includes(before.code) && before.code === after.code);
+    }
     if (id === 'A0' || id === 'A1') return false;
     if (!previous) return true;
     if (id === 'A8' && cannotLeadToSleep.has(previous)) return false;
@@ -87,10 +105,11 @@ document.addEventListener('anima-unlocked', () => {
     // This lets each shuffled pass visit all ten actions without a forbidden
     // join at the tail of the bag or an immediate duplicate at its boundary.
     const index = bag.findIndex(id => id !== lastNatural && mayFollow(previous, id) && (
-      id === 'A8' || !bag.includes('A8') || !cannotLeadToSleep.has(id) ||
+      profile || id === 'A8' || !bag.includes('A8') || !cannotLeadToSleep.has(id) ||
       bag.some(other => other !== 'A8' && !cannotLeadToSleep.has(other))
     ));
     if (index < 0) {
+      if (profile) return profile.opening;
       // An insertion may have changed the available predecessor since prefetch.
       // A prone base action makes the deferred bag entry reachable again.
       return 'A7';
@@ -99,7 +118,38 @@ document.addEventListener('anima-unlocked', () => {
     return lastNatural;
   }
 
+  // Follow the shortest available chain when a template lacks a direct bridge.
+  function bridge(from, to) {
+    if (!from || from === to) return null;
+    if (!profile) return 'B' + from + to;
+    // Prefer sitting as the intermediate pose when waking/sleeping footage
+    // has no direct bridge.
+    const bridges = Object.entries(profile.actions)
+      .filter(([, action]) => action.group === 'bridge')
+      .sort((a, b) => Number(b[1].poses.endsWith('2')) - Number(a[1].poses.endsWith('2')));
+    const queue = [{pose: from, first: null}];
+    const seen = new Set([from]);
+    for (const node of queue) {
+      for (const [id] of bridges) {
+        const [start, end] = posesOf(id);
+        if (start !== node.pose || seen.has(end)) continue;
+        if (end === to) {
+          const first = node.first || id;
+          const pair = profile.actions[first].poses;
+          const choices = Object.keys(profile.actions).filter(key =>
+            profile.actions[key].group === 'bridge' && profile.actions[key].poses === pair);
+          return choices[(bridgeIndex.get(pair) || 0) % choices.length];
+        }
+        seen.add(end);
+        queue.push({pose: end, first: node.first || id});
+      }
+    }
+    return null;
+  }
+
   function plannedStep(from) {
+    const continuation = profile?.actions[current?.id]?.next;
+    if (continuation) return {id: continuation, reason: 'sequence'};
     if (!preview) {
       if (!upcoming.length) upcoming.push({id: drawNatural(lastAction), first: true});
       else if (from && !mayFollow(lastAction, upcoming[0].id)) {
@@ -108,27 +158,35 @@ document.addEventListener('anima-unlocked', () => {
     }
     // A stand-to-sleep path requires an actual intermediate base action.
     // This also applies when returning to a manually selected F4 clip.
-    if (preview && from && !previewWaypoint &&
+    if (!profile && preview && from && !previewWaypoint &&
         (!mayFollow(lastAction, preview) || (from === 1 && posesOf(preview)[0] === 4))) {
       previewWaypoint = 'A7';
     }
     const id = previewWaypoint || preview || upcoming[0].id;
     const [to] = posesOf(id);
-    if (from && from !== to) return {id: 'B' + from + to, reason: 'ambient'};
+    const transition = bridge(from, to);
+    if (transition) return {id: transition, reason: 'ambient'};
     const reason = previewWaypoint ? 'ambient' : preview ? 'preview' : id === 'A6' ? 'action' : 'ambient';
     return {id, reason, consumes: !preview, waypoint: Boolean(previewWaypoint)};
   }
 
   function consumeNatural(id, duration) {
     const entry = upcoming.shift();
-    if (!entry.first || !minimumSeconds[id]) return;
+    const hold = profile ? profile.actions[id].hold : minimumSeconds[id];
+    if (!entry.first || !hold) return;
     // Encoders round the nominal 5/10 s lengths to a neighboring video frame.
-    const copies = Math.ceil(minimumSeconds[id] / Math.max(1, Math.round(duration)));
+    const copies = Math.ceil(hold / Math.max(1, Math.round(duration)));
     for (let i = 1; i < copies; i++) upcoming.unshift({id, first: false});
   }
 
   function reactionFor(id, part) {
     if (!id) return null;
+    if (profile) {
+      const choices = profile.actions[id]?.[part];
+      const index = responseIndex.get(posesOf(id)[0] + '/' + part) || 0;
+      const response = Array.isArray(choices) ? choices[index % choices.length] : choices;
+      return touchClips.has(response) && window.animaHasClip(response) ? response : null;
+    }
     const [pose] = posesOf(id);
     let clip = null;
     if (part === 'head' && acceptsHead.has(id)) clip = head[pose];
@@ -139,6 +197,7 @@ document.addEventListener('anima-unlocked', () => {
   function updateInputs(id, lock = false) {
     feedbackLocked = lock;
     selector.disabled = lock;
+    for (const tab of tabs) tab.disabled = lock;
     const canHead = !lock && Boolean(reactionFor(id, 'head'));
     const canBelly = !lock && Boolean(reactionFor(id, 'belly'));
     headButton.setAttribute('aria-disabled', String(!canHead));
@@ -186,7 +245,7 @@ document.addEventListener('anima-unlocked', () => {
   }
 
   async function warmResponse(id) {
-    const deck = responseDecks.get(id);
+    const deck = responseDeck(id);
     await prepare(deck, id);
     if (deck.readyState >= 2) return;
     await new Promise(resolve => {
@@ -228,10 +287,18 @@ document.addEventListener('anima-unlocked', () => {
     const [start, end] = posesOf(step.id);
     current = {...step, start, end};
     loading = null;
-    if (!step.id.startsWith('B')) lastAction = step.id;
+    const isBridge = profile ? profile.actions[step.id].group === 'bridge' : step.id.startsWith('B');
+    if (!isBridge) lastAction = step.id;
+    if (profile && isBridge) {
+      const pair = profile.actions[step.id].poses;
+      bridgeIndex.set(pair, (bridgeIndex.get(pair) || 0) + 1);
+    }
     if (step.consumes) consumeNatural(step.id, target.duration);
     if (step.waypoint) previewWaypoint = '';
-    if (step.reason === 'preview' && (oneShotPreviews.has(step.id) || touchClips.has(step.id))) {
+    const once = profile
+      ? !profile.actions[step.id].auto || oneShotPreviews.has(profile.actions[step.id].code) || start !== end
+      : oneShotPreviews.has(step.id);
+    if (step.reason === 'preview' && (once || touchClips.has(step.id))) {
       preview = '';
       selector.value = '';
     }
@@ -240,17 +307,18 @@ document.addEventListener('anima-unlocked', () => {
     updatePose();
     const phase = step.reason === 'touch' ? 'feedback' :
       step.reason === 'preview' ? 'preview' : start !== end ? 'transition' : 'idle';
-    setPhase(phase, labels[step.id]);
+    const label = profile?.actions[step.id]?.label || selector.querySelector('option[value="' + step.id + '"]')?.text;
+    setPhase(phase, label);
     updateInputs(step.id, touchClips.has(step.id));
     document.dispatchEvent(new CustomEvent('anima-play', {
-      detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end}
+      detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end, isTouch: touchClips.has(step.id)}
     }));
     preloadNext(end);
   }
 
   async function play(step) {
     const version = ++generation;
-    const target = responseDecks.get(step.id) || standby();
+    const target = touchClips.has(step.id) ? responseDeck(step.id) : standby();
     // Claim the input before the first await so a second event cannot replace a cold response.
     if (touchClips.has(step.id)) updateInputs(step.id, true);
     if (loading && loading !== target && loading !== visible) loading.pause();
@@ -288,7 +356,7 @@ document.addEventListener('anima-unlocked', () => {
 
   function resetPlayback(id) {
     ++generation;
-    for (const deck of allDecks) {
+    for (const deck of [...decks, ...responseDecks.values()]) {
       deck.pause();
       deck.style.opacity = '0';
       if (deck.readyState >= 1 && deck.currentTime !== 0 && !deck.error) deck.currentTime = 0;
@@ -299,16 +367,99 @@ document.addEventListener('anima-unlocked', () => {
     updateInputs(null);
     // A manually previewed response plays once, then returns to a compatible base action.
     const idleByPose = ['', 'A2', 'A3', 'A4', 'A8'];
-    const opener = touchClips.has(id) ? idleByPose[posesOf(id)[1]] : 'A3';
+    const opener = profile
+      ? (naturalActions.find(next => id && posesOf(next)[0] === posesOf(id)[1]) || profile.opening)
+      : touchClips.has(id) ? idleByPose[posesOf(id)[1]] : 'A3';
     bag = shuffled(naturalActions.filter(action => action !== opener));
     lastNatural = opener;
     upcoming = [{id: opener, first: true}];
     current = visible = loading = null;
     delete stage.dataset.action;
-    stage.dataset.pose = poseNames[posesOf(id || 'A3')[0]];
+    stage.dataset.pose = poseNames[posesOf(id || opener)[0]];
     setPhase('loading', '正在加载视频…');
     void play(plannedStep());
   }
+
+  function chooseProfile(next, tab) {
+    ++generation;
+    stopSound();
+    visible = loading = current = null;
+    for (const deck of [...decks, ...responseDecks.values()]) {
+      deck.pause();
+      deck.removeAttribute('src');
+      deck.load();
+    }
+    for (const deck of [...decks, ...responseDecks.values()]) assets.delete(deck);
+    for (const deck of responseDecks.values()) deck.remove();
+    responseDecks.clear();
+    profile = next;
+    responseIndex.clear();
+    bridgeIndex.clear();
+    window.animaUseProfile(next);
+    stage.dataset.species = tab.dataset.species;
+    stage.setAttribute('aria-label', next ? next.name + '触摸演示' : '猫咪触摸演示');
+    panel.setAttribute('aria-labelledby', tab.id);
+    for (const item of tabs) {
+      item.setAttribute('aria-selected', String(item === tab));
+      item.tabIndex = item === tab ? 0 : -1;
+    }
+    if (next) {
+      const actions = Object.entries(next.actions);
+      naturalActions = actions.filter(([, a]) => a.auto).map(([id]) => id);
+      touchClips = new Set(actions.filter(([, a]) => a.group === 'touch').map(([id]) => id));
+      selector.replaceChildren(new Option('自然播放 · 连续互动', ''));
+      for (const [key, label] of Object.entries({base: '基础动作', bridge: '姿态过渡', touch: '互动反馈'})) {
+        const group = document.createElement('optgroup');
+        group.label = label;
+        for (const [id, action] of actions) {
+          if (action.group === key) group.append(new Option(action.label, id));
+        }
+        if (group.children.length) selector.append(group);
+      }
+    } else {
+      naturalActions = originalActions;
+      touchClips = originalTouches;
+      selector.replaceChildren(...originalOptions.map(node => node.cloneNode(true)));
+    }
+    selector.value = '';
+    document.dispatchEvent(new CustomEvent('anima-profile', {detail: next}));
+    resetPlayback('');
+  }
+
+  async function selectTab(tab) {
+    const version = ++selection;
+    if (feedbackLocked) return;
+    const species = tab.dataset.species;
+    if (tab.getAttribute('aria-selected') === 'true') return;
+    try {
+      if (species === 'original') return chooseProfile(null, tab);
+      if (!profiles) {
+        tab.setAttribute('aria-busy', 'true');
+        const url = await window.animaAssetURL('templates');
+        profiles = await (await fetch(url)).json();
+      }
+      if (version !== selection || feedbackLocked) return;
+      const next = profiles.find(p => p.species === species);
+      if (!next) throw Error('Missing template');
+      chooseProfile(next, tab);
+    } catch {
+      if (version === selection) status.textContent = '模板加载失败，请重新选择';
+    } finally {
+      tab.removeAttribute('aria-busy');
+    }
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => selectTab(tab));
+    tab.addEventListener('keydown', event => {
+      const target = {ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1}[event.key];
+      if (target === undefined) return;
+      event.preventDefault();
+      tabs[target].focus();
+      tabs[target].click();
+    });
+  });
 
   selector.addEventListener('change', () => {
     if (feedbackLocked) {
@@ -335,12 +486,16 @@ document.addEventListener('anima-unlocked', () => {
     if (feedbackLocked || part === 'background') return;
     const id = current && reactionFor(current.id, part);
     if (id) {
+      if (profile) {
+        const key = posesOf(current.id)[0] + '/' + part;
+        responseIndex.set(key, (responseIndex.get(key) || 0) + 1);
+      }
       void play({id, reason: 'touch'});
       void touchSound();
     }
   });
 
-  for (const deck of allDecks) {
+  function listenToDeck(deck) {
     deck.muted = true;
     deck.loop = false;
     deck.addEventListener('timeupdate', () => { if (deck === visible) updatePose(); });
@@ -354,6 +509,8 @@ document.addEventListener('anima-unlocked', () => {
       setPhase('error', '视频暂时无法播放，请重试');
     });
   }
+
+  decks.forEach(listenToDeck);
 
   resume.addEventListener('click', () => {
     if (retry) {
