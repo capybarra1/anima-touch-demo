@@ -315,7 +315,8 @@ document.addEventListener('anima-unlocked', () => {
     setPhase(phase, label);
     updateInputs(step.id, touchClips.has(step.id));
     document.dispatchEvent(new CustomEvent('anima-play', {
-      detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end, isTouch: touchClips.has(step.id)}
+      detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end,
+        isTouch: touchClips.has(step.id), interactionPart: step.reason === 'touch' ? step.sound : null}
     }));
     if (step.reason === 'touch' && step.sound) window.animaPetAudio.play(profile?.species || 'original', step.id, step.sound, target);
     preloadNext(end);
@@ -478,7 +479,7 @@ document.addEventListener('anima-unlocked', () => {
   });
 
   stage.addEventListener('click', event => {
-    if (event.target.closest('.resume, .pet-effect-replay')) return;
+    if (event.target.closest('.resume')) return;
     const hotspot = event.target.closest('[data-touch]');
     const part = window.animaHitPart ? window.animaHitPart(event) : hotspot?.dataset.touch || 'background';
     const box = stage.getBoundingClientRect();
@@ -486,12 +487,11 @@ document.addEventListener('anima-unlocked', () => {
     const keyboard = event.detail === 0 && buttonBox;
     const px = keyboard ? buttonBox.x + buttonBox.width / 2 : event.clientX;
     const py = keyboard ? buttonBox.y + buttonBox.height / 2 : event.clientY;
+    const id = !feedbackLocked && (part === 'head' || part === 'belly') && current && reactionFor(current.id, part);
     document.dispatchEvent(new CustomEvent('anima-touch', {
-      detail: {part, target: part, pose: stage.dataset.pose,
+      detail: {part, target: part, accepted: Boolean(id), userInput: event.isTrusted, pose: stage.dataset.pose,
         x: (px - box.x) / box.width * 100, y: (py - box.y) / box.height * 100}
     }));
-    if (feedbackLocked || part === 'background') return;
-    const id = current && reactionFor(current.id, part);
     if (id) {
       if (profile) {
         const key = posesOf(current.id)[0] + '/' + part;

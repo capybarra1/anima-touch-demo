@@ -66,10 +66,10 @@
     if (id === 'A13-b3') return [cue('dog-bark-double', 2.02, .76)];
     if (id === 'A13-c1') return [cue('dog-head-awake', 1.35, .86)];
     if (id === 'A13-a1' || id === 'A13-b2') return [cue('dog-head-awake', .44, .9)];
-    if (id === 'A13-c2' || id === 'A14-a1-v2') return [cue('dog-soft-sniff', .30, .82)];
-    if (id === 'A14-a3') return [cue('dog-soft-huff', 2.92)];
-    if (id === 'A13-a2' || id === 'A13-b1-v2') return [cue('dog-soft-huff', .72)];
-    return [cue('dog-soft-huff', .3, part === 'belly' ? .9 : .8)];
+    if (id === 'A13-c2' || id === 'A14-a1-v2') return [cue('dog-whine-soft', .30, .9)];
+    if (id === 'A14-a3') return [cue('dog-whine-short', 2.92, .92)];
+    if (id === 'A13-a2' || id === 'A13-b1-v2') return [cue('dog-whine-short', .72, .92)];
+    return [cue(part === 'belly' ? 'dog-whine-soft' : 'dog-whine-short', .3, .9)];
   }
 
   function stop() {

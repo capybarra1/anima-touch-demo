@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#11141b">
   <title>Anima 触摸演示</title>
-  <link rel="stylesheet" href="styles.css?v=21">
+  <link rel="stylesheet" href="styles.css?v=22">
   <link rel="stylesheet" href="gate.css">
   <link rel="stylesheet" href="ui1124.css?v=13">
-  <script src="gate.js?v=21" defer></script>
-  <script src="effects.js?v=19" defer></script>
+  <script src="gate.js?v=22" defer></script>
+  <script src="effects.js?v=22" defer></script>
   <script src="hotspots.js?v=19" defer></script>
-  <script src="pet-audio.js?v=21" defer></script>
-  <script src="player.js?v=21" defer></script>
+  <script src="pet-audio.js?v=22" defer></script>
+  <script src="player.js?v=22" defer></script>
 </head>
 <body>
   <main class="demo" hidden>
@@ -60,6 +60,13 @@
           <option value="A14-a1">A14-a1 · 摸肚皮反馈 · 躺下露腹 · 闭眼</option>
         </optgroup>
       </select>
+      <label class="effect-mode" for="effect-mode">
+        <span>小元素</span>
+        <select id="effect-mode" aria-label="小元素触发方式">
+          <option value="feedback" selected>仅有效互动</option>
+          <option value="all">每次点热区</option>
+        </select>
+      </label>
       <button class="presentation-button" id="presentation" type="button" aria-pressed="false">进入演示</button>
     </header>
 

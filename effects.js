@@ -226,13 +226,16 @@
     nextFrame();
   }
 
-  const replay = document.createElement('button');
-  replay.className = 'pet-effect-replay';
-  replay.type = 'button';
-  replay.title = '重播当前动效';
-  replay.setAttribute('aria-label', replay.title);
-  replay.innerHTML = '✦<small>✦</small>';
-  stage.append(replay);
+  const modeControl = document.getElementById('effect-mode');
+  const preference = 'anima-effect-mode';
+  let mode = 'feedback';
+  try { if (localStorage.getItem(preference) === 'all') mode = 'all'; } catch {}
+  modeControl.value = mode;
+  modeControl.addEventListener('change', () => {
+    mode = modeControl.value === 'all' ? 'all' : 'feedback';
+    effects.replaceChildren();
+    try { localStorage.setItem(preference, mode); } catch {}
+  });
 
   // Source: the three motion parameter sheets on the BL230 board. The
   // artwork gives curve names, so map those names to CSS easing here.
@@ -262,7 +265,6 @@
       ]
     }
   };
-  let family = 'touch';
   const cycles = { tap: 0, touch: 0, action: 0 };
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const images = new Map();
@@ -407,28 +409,23 @@
     else loadImage(name).then(render).catch(() => burst.remove());
   }
 
-  replay.addEventListener('click', () => animateFamily(family));
-  document.addEventListener('anima-touch', () => {
-    family = 'touch';
-    animateFamily(family, 'tap');
+  const isHotspot = part => part === 'head' || part === 'belly';
+  document.addEventListener('anima-touch', ({detail}) => {
+    // Accepted touches have one owner: the event that presents their response.
+    if (mode === 'all' && detail.userInput && !detail.accepted && isHotspot(detail.part))
+      animateFamily('touch', 'tap');
   });
   document.addEventListener('anima-profile', event => {
     ++renderGeneration;
     poses = event.detail?.poses || originalPoses;
     media.classList.remove('composited');
     effects.replaceChildren();
-    family = 'touch';
     for (const key of Object.keys(cycles)) cycles[key] = 0;
   });
   document.addEventListener('anima-play', event => {
-    const {reason, startPose, endPose, isTouch} = event.detail;
+    const {reason, startPose, endPose, interactionPart} = event.detail;
     followVideo(startPose, endPose);
-    // The tap already displayed its own marks at the moment of contact.
-    if (reason === 'touch' || reason === 'ambient') return;
-    if (reason === 'preview') family = isTouch ? 'touch' : 'action';
-    else if (reason === 'action') family = reason;
-    else return;
-    animateFamily(family);
+    if (reason === 'touch' && isHotspot(interactionPart)) animateFamily('touch', 'tap');
   });
   document.addEventListener('anima-unlocked', () => {
     for (const {marks} of Object.values(families)) {
