@@ -265,7 +265,9 @@ document.addEventListener('anima-unlocked', () => {
 
   function warmResponses(id) {
     const options = [reactionFor(id, 'head'), reactionFor(id, 'belly')];
-    return Promise.allSettled([...new Set(options.filter(Boolean))].map(warmResponse));
+    const pending = [...new Set(options.filter(Boolean))].map(warmResponse);
+    if (profile?.species === 'dog' && options[0]) pending.push(dogRecording(options[0]));
+    return Promise.allSettled(pending);
   }
 
   function preloadNext(from) {
@@ -313,10 +315,12 @@ document.addEventListener('anima-unlocked', () => {
     document.dispatchEvent(new CustomEvent('anima-play', {
       detail: {id: step.id, reason: step.reason, pose: poseNames[start], startPose: start, endPose: end, isTouch: touchClips.has(step.id)}
     }));
+    if (step.reason === 'touch' && step.sound) void playTouchSound(step.sound, target);
     preloadNext(end);
   }
 
   async function play(step) {
+    stopSound();
     const version = ++generation;
     const target = touchClips.has(step.id) ? responseDeck(step.id) : standby();
     // Claim the input before the first await so a second event cannot replace a cold response.
@@ -348,7 +352,8 @@ document.addEventListener('anima-unlocked', () => {
       if (version !== generation) return;
       loading = null;
       updateInputs(current?.id);
-      retry = () => play(step);
+      stopSound();
+      retry = () => play({...step, sound: null});
       if (error.name === 'NotAllowedError') setPhase('blocked', '点一下开始播放');
       else setPhase('error', '视频暂时无法播放，请重试');
     }
@@ -490,8 +495,11 @@ document.addEventListener('anima-unlocked', () => {
         const key = posesOf(current.id)[0] + '/' + part;
         responseIndex.set(key, (responseIndex.get(key) || 0) + 1);
       }
-      void play({id, reason: 'touch'});
-      void touchSound();
+      // Unlock audio within the actual input gesture, including keyboard activation.
+      // Only the matching feedback clip may start the sound.
+      const sound = profile?.species === 'dog' ? (part === 'head' ? id : null) : 'tap';
+      if (event.isTrusted && sound) resumeAudio();
+      void play({id, reason: 'touch', sound: event.isTrusted ? sound : null});
     }
   });
 
@@ -505,7 +513,8 @@ document.addEventListener('anima-unlocked', () => {
     deck.addEventListener('error', () => {
       if (deck !== visible || !current || loading) return;
       updateInputs(null);
-      retry = () => play({...current, consumes: false});
+      stopSound();
+      retry = () => play({...current, consumes: false, sound: null});
       setPhase('error', '视频暂时无法播放，请重试');
     });
   }
@@ -519,47 +528,85 @@ document.addEventListener('anima-unlocked', () => {
     }
   });
 
-  // One short, softly decaying tap, generated locally without audio downloads.
   let audioContext;
-  let soundNodes = [];
+  let activeSound;
   let soundVersion = 0;
+  const recordings = new Map();
+
   function stopSound() {
     ++soundVersion;
-    for (const node of soundNodes) { try { node.stop(); } catch {} }
-    soundNodes = [];
+    if (activeSound) {
+      try { activeSound.stop(); } catch { /* The sample may already have ended. */ }
+      activeSound = null;
+    }
   }
   function prepareAudio() {
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (Audio && !audioContext) {
-      try { audioContext = new Audio(); } catch { /* Optional audio output. */ }
+      try { audioContext = new Audio(); } catch { /* Audio is optional. */ }
     }
   }
+  function resumeAudio() {
+    prepareAudio();
+    audioContext?.resume().catch(() => {});
+  }
+  function dogRecording(id) {
+    prepareAudio();
+    if (!audioContext) return Promise.resolve(null);
+    const name = id.startsWith('A13-d') ? 'dog-head-sleep' : 'dog-head-awake';
+    if (!recordings.has(name)) {
+      const pending = window.animaAssetURL(name)
+        .then(url => fetch(url)).then(response => response.arrayBuffer())
+        .then(data => audioContext.decodeAudioData(data))
+        .catch(error => { recordings.delete(name); throw error; });
+      recordings.set(name, pending);
+    }
+    return recordings.get(name);
+  }
 
-  async function touchSound() {
-    stopSound();
+  async function playTouchSound(sound, video) {
     const version = soundVersion;
+    if (!audioContext || document.hidden) return;
     try {
-      prepareAudio();
-      if (!audioContext) return;
+      const buffer = sound === 'tap' ? null : await dogRecording(sound);
       await audioContext.resume();
-      if (version !== soundVersion) return;
-      {
-        const t = audioContext.currentTime;
-        const tone = audioContext.createOscillator();
-        const gain = audioContext.createGain();
-        tone.type = 'sine';
-        tone.frequency.setValueAtTime(420, t);
-        tone.frequency.exponentialRampToValueAtTime(180, t + .035);
+      if (version !== soundVersion || document.hidden || video !== visible ||
+          current?.reason !== 'touch' || video.ended) return;
+      const t = audioContext.currentTime;
+      const gain = audioContext.createGain();
+      let source;
+      if (buffer) {
+        // Play the complete short call with the first reaction frames. A late
+        // audio unlock must not introduce a new sound halfway through the clip.
+        if (video.currentTime > .35) return;
+        source = audioContext.createBufferSource();
+        source.buffer = buffer;
+        gain.gain.setValueAtTime(0, t);
+        gain.gain.linearRampToValueAtTime(0.86, t + 0.025);
+        source.connect(gain).connect(audioContext.destination);
+        source.start(t);
+      } else {
+        source = audioContext.createOscillator();
+        source.type = 'sine';
+        source.frequency.setValueAtTime(420, t);
+        source.frequency.exponentialRampToValueAtTime(180, t + .035);
         gain.gain.setValueAtTime(.0001, t);
         gain.gain.exponentialRampToValueAtTime(.18, t + .003);
         gain.gain.exponentialRampToValueAtTime(.0001, t + .04);
-        tone.connect(gain).connect(audioContext.destination);
-        tone.onended = () => { tone.disconnect(); gain.disconnect(); };
-        tone.start(t); tone.stop(t + .045);
-        soundNodes.push(tone);
+        source.connect(gain).connect(audioContext.destination);
+        source.start(t);
+        source.stop(t + .045);
       }
-    } catch { /* Playback remains usable when audio is unavailable. */ }
+      activeSound = source;
+      source.onended = () => {
+        if (activeSound === source) activeSound = null;
+        source.disconnect();
+        gain.disconnect();
+      };
+    } catch { /* A missing sound must not interrupt the feedback video. */ }
   }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopSound(); });
+  window.addEventListener('pagehide', stopSound);
 
   const presentation = document.querySelector('#presentation');
   let presenting = false;
